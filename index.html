@@ -272,14 +272,14 @@ function tryRecover(st,ctx,S,E,C,B,n,verify){
 // ================= данные =================
 let DATA=null,STOP=false;
 function genDataset(m,seed,Bi,c){
-  const B=BigInt(Bi),rng=makeRng('panel'+m+'-'+seed+'-'+B+'-'+c);
+  const B=BigInt(Bi),cB=BigInt(c),rng=makeRng('panel'+m+'-'+seed+'-'+B+'-'+c);
   const d=(rng()%(Nn-1n))+1n,px=pmul(d)[0],pxb=bigTo32(px),K=(Nn-1n)/B;
   const sigs=[];
   for(let i=0;i<m;i++){
-    const u=rng()%K,k=c+B*u,rx=bigTo32(pmul(k)[0]),mm=bigTo32(BigInt(i));
+    const u=rng()%K,k=cB+B*u,rx=bigTo32(pmul(k)[0]),mm=bigTo32(BigInt(i));
     const e=challenge(rx,pxb,mm),s=(k+e*d)%Nn;
     sigs.push({m:b2h(mm),rx:b2h(rx),s:s.toString(16)});}
-  return{px:pxb,B,c,sigs,_d:d};}
+  return{px:pxb,B,c:cB,sigs,_d:d};}
 function parseDataset(text){
   const j=JSON.parse(text);
   if(!/^[0-9a-fA-F]{64}$/.test(j.px||''))throw new Error('px: нужно 64 hex-символа (32 байта)');
