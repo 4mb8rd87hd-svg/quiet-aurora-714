@@ -44,6 +44,14 @@
 <div class="sub">Лаборатория атаки на смещённые нонсы (Schnorr/BIP340, k ≡ c mod B).
 Всё считается локально в этой вкладке; данные — только синтетические или ваши собственные тестовые.</div>
 
+<div class="card" style="border-color:#3f8f5f">
+  <h2>0 · Вставь подписи — остальное автоматически</h2>
+  <label>Одним куском: подписи (одна строка = 64 байта = 128 hex), при желании P_x и сообщения m — тоже строками по 64 hex</label>
+  <textarea id="a_all" style="min-height:150px" placeholder="b8b8…ca9  (128 hex)&#10;3e6a…d47&#10;…&#10;P_x — отдельной строкой, если есть"></textarea>
+  <button id="b_auto">Разобрать и запустить</button>
+  <div class="note">Порядок внутри подписи (R‖s или s‖R) определяется сам, по кривой. Если сообщений m в вставке нет — берутся счётчики 0,1,2,…; если твои сообщения другие — вставь их строками (или готовые e). Пробуются B=64 и B=256, все разумные трактовки.</div>
+</div>
+
 <div class="card">
   <h2>1 · Источник данных</h2>
   <div class="row">
@@ -419,55 +427,114 @@ $('b_quick').onclick=()=>{
     showKey('—');$('res_key').style.display='none';
   }catch(e){$('data_info').textContent='Ошибка: '+e.message;}};
 
-$('b_stop').onclick=()=>{STOP=true;$('b_stop').disabled=true;log('Остановлено пользователем.');};
+function parseAuto(text){
+  const toks=(text.toLowerCase().match(/[0-9a-f]+/g)||[]).filter(t=>t.length===64||t.length===128);
+  const sigsT=toks.filter(t=>t.length===128),otherT=toks.filter(t=>t.length===64);
+  if(!sigsT.length)throw new Error('Не вижу подписей — нужны куски по 128 hex (64 байта), по одному в строке');
+  const sigs=sigsT.map((t,i)=>{
+    let a=t.slice(0,64),b=t.slice(64);
+    if(!liftX(BigInt('0x'+a))&&liftX(BigInt('0x'+b))){const z=a;a=b;b=z;}
+    if(!liftX(BigInt('0x'+a)))throw new Error('подпись '+(i+1)+': R не лежит на кривой');
+    return{rx:a,s:b};});
+  const uniq=[...new Set(otherT)];
+  if(otherT.length===0)return{sigs,pxTry:[null],mList:null};
+  if(uniq.length===1)return{sigs,pxTry:[uniq[0]],mList:null};
+  if(otherT.length===sigs.length)return{sigs,pxTry:[null],mList:otherT};
+  if(otherT.length===sigs.length+1)
+    return{sigs,pxTry:[otherT[0],otherT[otherT.length-1]],
+      mListA:otherT.slice(1),mListB:otherT.slice(0,-1)};
+  throw new Error('Строк по 64 hex: '+otherT.length+' при '+sigs.length+' подписях — не могу понять, где P_x и где сообщения. Вставь P_x одной строкой и (если нужно) m — по строке на подпись.');}
+
+$('b_auto').onclick=async()=>{
+  STOP=false;$('b_auto').disabled=true;$('b_stop').disabled=false;
+  try{
+    const plan=parseAuto($('a_all').value);
+    log('Разобрано: подписей '+plan.sigs.length+
+      (plan.pxTry[0]!==null?', P_x найден в вставке':'')+
+      (plan.mList!==null?', строк m/e: '+plan.mList.length:''));
+    const pxList=plan.pxTry[0]===null?[]:plan.pxTry;
+    if(pxList.length===0){
+      setRes('<span class="fail">Не хватает P_x.</span> Вставь его отдельной строкой (64 hex, x-only публичный ключ — твой генератор его знает). '+
+        (plan.mList?'Сообщения m я вижу в вставке — они пойдут в дело.':'Если твои сообщения — не счётчики 0,1,2,…, вставь их тоже строками по 64 hex.'));
+      log('Нет P_x — жду его строкой.');return;}
+    let mListVariants=[plan.mList];
+    if(plan.mListA!==undefined)mListVariants=[plan.mListA,plan.mListB];
+    const trials=[];
+    for(const px of pxList)for(const B of[64,256]){
+      for(const mv of mListVariants)trials.push({px,B,mv:mv===null?null:mv,mode:'m'});
+      if(plan.mList!==null||plan.mListA!==undefined)trials.push({px,B,mv:plan.mList||plan.mListA,mode:'e'});}
+    let lastDs=null,win=null;
+    for(const t of trials){
+      const ds={px:t.px,B:t.B,c:1,sigs:plan.sigs.map((sg,i)=>{
+        if(t.mode==='e')return{m:b2h(bigTo32(BigInt(i))),rx:sg.rx,s:sg.s,
+          e:BigInt('0x'+t.mv[i])%Nn};
+        const mm=t.mv?t.mv[i]:b2h(bigTo32(BigInt(i)));
+        return{m:mm,rx:sg.rx,s:sg.s};})};
+      lastDs=ds;
+      const what=t.mode==='e'?'поле трактуется как готовые e':
+        (t.mv?'m из вставки':'m = счётчик 0,1,2,…');
+      log('Проба: B='+t.B+', '+what);
+      setRes('Проба B='+t.B+' ('+what+')…');
+      let r;
+      try{r=await runPipeline(ds,p=>bar('pb_e',100*p),(p)=>bar('pb_l',Math.round(100*p)));}
+      catch(err){log('Проба прервана: '+err.message);if(STOP)break;continue;}
+      if(r.ok){win=r;win.ds=ds;break;}
+      log('B='+t.B+(t.mode==='e'?' (e)':'')+': не найдено за '+(r.ms/1000).toFixed(1)+' c, swaps='+r.swaps);}
+    if(win){
+      log(`[+] КЛЮЧ ВОССТАНОВЛЕН (${(win.ms/1000).toFixed(1)} c, swaps=${win.swaps}, фильтр: ${win.filtered})`);
+      setRes('<span class="ok">Ключ восстановлен, проверка d·G == P_x: OK</span>'+
+        ` <span class="pill">${(win.ms/1000).toFixed(1)} c</span><span class="pill">swaps=${win.swaps}</span>`);
+      showKey(win.d.toString(16).padStart(64,'0'));
+      DATA={ds:win.ds,json:dsToJson(win.ds)};$('b_dl').disabled=false;}
+    else{
+      setRes('<span class="fail">Ключ не найден ни в одной пробе.</span> '+
+        (lastDs?advice(lastDs):'')+
+        ' Если твои сообщения — не счётчики 0,1,2,…, вставь их строками по 64 hex (или готовые e) тем же куском.');
+      showKey('—');$('res_key').style.display='none';}
+  }catch(e){setRes('<span class="fail">'+e.message+'</span>');log('[!] '+e.message);}
+  $('b_auto').disabled=false;$('b_stop').disabled=true;};
+
+$('b_stop').onclick=()=>{STOP=true;$('b_stop').disabled=true;$('b_auto').disabled=false;log('Остановлено пользователем.');};
+
+async function runPipeline(ds,onE,onL){
+  const pxb=bigTo32(BigInt('0x'+ds.px)),S=[],E=[],C=[];
+  for(let i=0;i<ds.sigs.length;i++){
+    const sg=ds.sigs[i];
+    E.push(sg.e!==undefined?sg.e:challenge(hexToBytes(sg.rx),pxb,hexToBytes(sg.m)));
+    S.push(BigInt('0x'+sg.s));
+    C.push(BigInt(sg.c===null||sg.c===undefined?ds.c:sg.c));
+    if(onE&&i%16===0){onE(i/ds.sigs.length);await sleep(0);if(STOP)throw new Error('остановлено');}}
+  if(onE)onE(1);
+  const B=BigInt(ds.B);
+  const{rows,ctx}=buildLattice(S,E,C,B,Nn);
+  const st=flllState(rows);const ll0=Date.now();
+  while(true){
+    const done=flllSlice(st,200);
+    if(onL)onL(st.k/st.dim,st.swaps);
+    if(done)break;
+    if(STOP)throw new Error('остановлено');
+    if(Date.now()-ll0>600000)throw new Error('таймаут LLL (10 мин)');
+    await sleep(0);}
+  const rec=tryRecover(st,ctx,S,E,C,B,Nn,dd=>{const P=pmul(dd);return P!==null&&P[0]===BigInt('0x'+ds.px);});
+  return{ok:rec.d!==null,d:rec.d,filtered:rec.filtered,swaps:st.swaps,ms:Date.now()-ll0};}
 
 $('b_run').onclick=async()=>{
   if(!DATA){setRes('<span class="fail">Сначала выберите данные (п.1).</span>');return;}
   STOP=false;$('b_run').disabled=true;$('b_stop').disabled=false;
   const ds=DATA.ds,t0=Date.now();
   try{
-    // 1) e_i
-    log('Этап 1: восстановление e_i (tagged hash BIP340) для '+ds.sigs.length+' подписей…');
-    const pxb=bigTo32(BigInt('0x'+ds.px)),S=[],E=[],C=[];
-    for(let i=0;i<ds.sigs.length;i++){
-      const sg=ds.sigs[i];
-      E.push(sg.e!==undefined?sg.e:challenge(hexToBytes(sg.rx),pxb,hexToBytes(sg.m)));
-      S.push(BigInt('0x'+sg.s));
-      C.push(BigInt(sg.c===null?ds.c:sg.c));
-      if(i%16===0){bar('pb_e',100*i/ds.sigs.length);await sleep(0);if(STOP)throw new Error('остановлено');}}
-    bar('pb_e',100);
-    const B=BigInt(ds.B);
-    // 2) решётка
-    const{rows,ctx}=buildLattice(S,E,C,B,Nn);
-    const adv=(ds.sigs.length*Math.log2(Number(ds.B))-256).toFixed(0);
-    log(`Этап 2: решётка размерности ${rows.length}, преимущество ≈ ${adv} бит сверх ключа`);
-    // 3) редукция
-    const mode=$('solver').value;
-    const st=mode==='float'?flllState(rows):lllState(rows);
-    log('Этап 3: LLL ('+(mode==='float'?'float-GS':'точные рационалы')+')…');
-    const ll0=Date.now();
-    while(true){
-      const done=mode==='float'?flllSlice(st,200):lllSlice(st,200);
-      const p=mode==='float'?st.k/st.dim:(st.phase==='gs'?st.gi/st.dim*0.3:(0.3+0.7*(st.k-1)/(st.dim-1)));
-      bar('pb_l',Math.round(100*p));
-      if(done)break;
-      if(STOP)throw new Error('остановлено');
-      if(Date.now()-ll0>900000)throw new Error('таймаут LLL (15 мин) — уменьшите m или возьмите режим float');
-      await sleep(0);}
+    log('Этап 1: e_i для '+ds.sigs.length+' подписей…');
+    const r=await runPipeline(ds,p=>bar('pb_e',100*p),(p,sw)=>bar('pb_l',Math.round(100*p)));
     bar('pb_l',100);
-    log(`LLL завершён: swaps=${st.swaps}, ${((Date.now()-ll0)/1000).toFixed(1)} c`);
-    // 4) кандидаты
-    log('Этап 4: кандидаты d → фильтр (mod B) → проверка d·G == P_x…');
-    await sleep(0);
-    const rec=tryRecover(st,ctx,S,E,C,B,Nn,dd=>{const P=pmul(dd);return P!==null&&P[0]===BigInt('0x'+ds.px);});
+    log(`LLL завершён: swaps=${r.swaps}, ${(r.ms/1000).toFixed(1)} c`);
     const dt=((Date.now()-t0)/1000).toFixed(1);
-    if(rec.d!==null){
-      log(`[+] КЛЮЧ ВОССТАНОВЛЕН за ${dt} c (прошёл фильтр: ${rec.filtered} канд.)`);
+    if(r.ok){
+      log(`[+] КЛЮЧ ВОССТАНОВЛЕН за ${dt} c (прошёл фильтр: ${r.filtered} канд.)`);
       setRes('<span class="ok">Ключ восстановлен, проверка d·G == P_x: OK</span>'+
-        ` <span class="pill">${dt} c</span><span class="pill">swaps=${st.swaps}</span><span class="pill">канд. после фильтра: ${rec.filtered}</span>`);
-      showKey(rec.d.toString(16).padStart(64,'0'));
+        ` <span class="pill">${dt} c</span><span class="pill">swaps=${r.swaps}</span><span class="pill">канд. после фильтра: ${r.filtered}</span>`);
+      showKey(r.d.toString(16).padStart(64,'0'));
     }else{
-      log(`[-] Ключ не найден за ${dt} c (канд. после фильтра: ${rec.filtered})`);
+      log(`[-] Ключ не найден за ${dt} c (канд. после фильтра: ${r.filtered})`);
       setRes('<span class="fail">Ключ не найден.</span> '+advice(ds));
       showKey('—');$('res_key').style.display='none';}
   }catch(e){
