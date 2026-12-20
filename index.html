@@ -292,7 +292,7 @@ function genDataset(m,seed,Bi,c){
     const u=rng()%K,k=cB+B*u,rx=bigTo32(pmul(k)[0]),mm=bigTo32(BigInt(i));
     const e=challenge(rx,pxb,mm),s=(k+e*d)%Nn;
     sigs.push({m:b2h(mm),rx:b2h(rx),s:s.toString(16)});}
-  return{px:pxb,B,c:cB,sigs,_d:d};}
+  return{px:b2h(pxb),B,c:cB,sigs,_d:d};}
 function parseDataset(text){
   const j=JSON.parse(text);
   if(!/^[0-9a-fA-F]{64}$/.test(j.px||''))throw new Error('px: нужно 64 hex-символа (32 байта)');
