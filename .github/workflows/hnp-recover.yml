@@ -12,8 +12,8 @@ on:
         default: 'input/records.jsonl'
         required: false
       bits:
-        description: 'Смещение нонсов b (бит суффикса)'
-        default: '6'
+        description: 'Смещение нонсов b: число или список 8,7,6'
+        default: '8,7,6'
         required: false
       suffix:
         description: 'Суффикс c: 0 | 1 | auto'
@@ -22,6 +22,10 @@ on:
       window:
         description: 'Окно m подписей (0 = авто: 52/44/37…)'
         default: '0'
+        required: false
+      stride:
+        description: 'Шаг окон (0 = без перекрытия, 1 = все смещения)'
+        default: '1'
         required: false
       block:
         description: 'Размер блока BKZ'
@@ -64,14 +68,26 @@ jobs:
             cp "${{ github.event.inputs.records }}" records.jsonl
           fi
 
-      - name: Восстановление
+      - name: Восстановление — свип окон (b=8,7,6, все смещения)
         run: |
           python3 tools/hnp_recover.py records.jsonl \
             --bits "${{ github.event.inputs.bits }}" \
             --suffix "${{ github.event.inputs.suffix }}" \
             --window "${{ github.event.inputs.window }}" \
+            --stride "${{ github.event.inputs.stride }}" \
             --block "${{ github.event.inputs.block }}" \
             --out findings.jsonl --summary summary.txt
+
+      - name: Полная решётка (все подписи, BKZ-60) — если свип не дал ключа
+        if: always()
+        run: |
+          if [ ! -s findings.jsonl ]; then
+            for bb in 6 7 8; do
+              python3 tools/hnp_recover.py records.jsonl \
+                --bits "$bb" --suffix auto --window 66 --stride 66 --block 60 \
+                --out findings.jsonl --summary summary.txt || true
+            done
+          fi
 
       - name: Сводка (без ключей)
         if: always()
