@@ -271,7 +271,11 @@ def main():
     a = ap.parse_args()
 
     win_auto = {6: 52, 7: 44, 8: 37, 9: 34, 10: 31, 11: 28, 12: 26, 13: 24, 14: 22, 16: 20}
-    m_win = a.window or win_auto.get(a.bits, max(16, 256 // max(1, a.bits - 1)))
+    m_win_arg = str(a.window)
+    if m_win_arg == "all":
+        m_win = None   # полная решётка: все подписи ключа в одном базисе
+    else:
+        m_win = int(m_win_arg) if m_win_arg != "0" else win_auto.get(min(bits_list), max(16, 256 // max(1, min(bits_list) - 1)))
 
     recs = load_records(a.records)
     if not recs:
@@ -288,15 +292,16 @@ def main():
         print(s, flush=True)
         lines.append(s)
 
-    log(f"[*] записей: {len(recs)}, ключей: {len(groups)}, окно m={m_win}, b={bits_list}, шаг={a.stride or 'окно'}, суффиксы={suffixes}, solver={a.solver}, BKZ-{a.block}")
+    log(f"[*] записей: {len(recs)}, ключей: {len(groups)}, окно m={m_win if m_win is not None else 'все подписи'}, b={bits_list}, шаг={a.stride or 'окно'}, суффиксы={suffixes}, solver={a.solver}, BKZ-{a.block}")
     t0 = time.time()
     for pub, arr in groups.items():
-        if len(arr) < m_win or (a.min_sigs and len(arr) < a.min_sigs):
-            log(f"[ ] {pub[:16]}…: {len(arr)} подписей < окна {m_win} — пропуск")
+        m = len(arr) if m_win is None else m_win
+        if len(arr) < m or (m_win is None and len(arr) < 10) or (a.min_sigs and len(arr) < a.min_sigs):
+            log(f"[ ] {pub[:16]}…: {len(arr)} подписей < окна {m} — пропуск")
             continue
-        log(f"[*] ключ {pub[:16]}…: {len(arr)} подписей")
+        log(f"[*] ключ {pub[:16]}…: {len(arr)} подписей (базис {m + 1}d)")
         try:
-            res, tried = lattice_attack(arr, bits_list, suffixes, m_win, a.solver, a.block, a.stride, log)
+            res, tried = lattice_attack(arr, bits_list, suffixes, m, a.solver, a.block, a.stride, log)
             if res:
                 findings.append({
                     "pubkey": pub, "privkey": format(res["d"], "064x"),
