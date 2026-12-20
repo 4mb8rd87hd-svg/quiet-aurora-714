@@ -254,10 +254,11 @@ function flllSlice(st,ms){const end=Date.now()+ms,dim=st.dim;
     if(st.k>=dim)return true;
     if(!isFinite(st.Bn[st.k])||!isFinite(st.Bn[st.k-1]))flllRefresh(st);
     const k=st.k;
-    for(let j=k-1;j>=0;j--){const r=Math.round(st.mu[k][j]);
-      if(r!==0){for(let t=0;t<dim;t++)st.B[k][t]-=r*st.B[j][t];
-        for(let t=0;t<j;t++)st.mu[k][t]-=r*st.mu[j][t];
-        st.mu[k][j]-=r;}}
+    for(let j=k-1;j>=0;j--){const rn=Math.round(st.mu[k][j]);
+      if(rn!==0){const rI=BigInt(rn);
+        for(let t=0;t<dim;t++)st.B[k][t]-=rI*st.B[j][t];
+        for(let t=0;t<j;t++)st.mu[k][t]-=rn*st.mu[j][t];
+        st.mu[k][j]-=rn;}}
     let anomaly=false;
     for(let j=0;j<k;j++)if(!isFinite(st.mu[k][j])||Math.abs(st.mu[k][j])>0.501){anomaly=true;break;}
     st.iters++;
@@ -299,7 +300,7 @@ function genDataset(m,seed,Bi,c){
   for(let i=0;i<m;i++){
     const u=rng()%K,k=cB+B*u,rx=bigTo32(pmul(k)[0]),mm=bigTo32(BigInt(i));
     const e=challenge(rx,pxb,mm),s=(k+e*d)%Nn;
-    sigs.push({m:b2h(mm),rx:b2h(rx),s:s.toString(16)});}
+    sigs.push({m:b2h(mm),rx:b2h(rx),s:s.toString(16).padStart(64,'0')});}
   return{px:b2h(pxb),B,c:cB,sigs,_d:d};}
 function parseDataset(text){
   const j=JSON.parse(text);
