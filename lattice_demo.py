@@ -218,18 +218,18 @@ def extract_candidates(reduced, ctx, B, n):
     return cands
 
 
-def reduce_lattice(rows, solver="pure"):
-    """Приведение базиса: чистый LLL (stdlib) или fpylll (LLL + BKZ-20)."""
+def reduce_lattice(rows, solver="pure", block=20):
+    """Приведение базиса: чистый LLL (stdlib) или fpylll (LLL + BKZ)."""
     if solver == "fpylll":
         from fpylll import IntegerMatrix, LLL, BKZ
         A = IntegerMatrix.from_matrix(rows)
         LLL.reduction(A)
-        BKZ.reduction(A, BKZ.Param(block_size=20))
+        BKZ.reduction(A, BKZ.Param(block_size=block, max_loops=8, auto_abort=True))
         return [[A[i, j] for j in range(A.ncols)] for i in range(A.nrows)]
     return lll(rows)
 
 
-def attack(pub, verbose=True, solver="pure"):
+def attack(pub, verbose=True, solver="pure", block=20):
     """Атака по публичному файлу: e_i → решётка → LLL → кандидаты → проверка."""
     t0 = time.time()
     B = pub["B"]
@@ -252,7 +252,7 @@ def attack(pub, verbose=True, solver="pure"):
     rows, ctx = build_lattice(S, E, C, B, N)
     if verbose:
         print(f"[*] решётка размерности {len(rows)} → {solver} ...")
-    reduced = reduce_lattice(rows, solver)
+    reduced = reduce_lattice(rows, solver, block)
 
     # 3) кандидаты: дешёвый фильтр по младшим битам, затем EC-проверка d·G == P_x
     for d in extract_candidates(reduced, ctx, B, N):
@@ -278,16 +278,19 @@ def main():
     ap.add_argument("--out", default="public.json")
     ap.add_argument("--solver", choices=["pure", "fpylll"], default="pure",
                     help="pure = собственный LLL (только stdlib); fpylll = LLL+BKZ")
+    ap.add_argument("--B", type=int, default=64,
+                    help="модуль известного сдвига нонса (64 = 6 бит, 256 = 8 бит)")
+    ap.add_argument("--block", type=int, default=20, help="размер блока BKZ (для fpylll)")
     a = ap.parse_args()
     if a.from_file:
         with open(a.from_file) as f:
             pub = json.load(f)
-        d = attack(pub, solver=a.solver)
+        d = attack(pub, solver=a.solver, block=a.block)
         sys.exit(0 if d else 1)
-    pub, d_true = gen(a.sigs, a.seed, bias=a.bias, out=a.out)
+    pub, d_true = gen(a.sigs, a.seed, bias=a.bias, B=a.B, out=a.out)
     print(f"[*] синтетический ключ: {hex(d_true)}")
-    print(f"[*] {a.sigs} подписей с k ≡ {a.bias} (mod 64) → {a.out}")
-    d = attack(pub, solver=a.solver)
+    print(f"[*] {a.sigs} подписей с k ≡ {a.bias} (mod {a.B}) → {a.out}")
+    d = attack(pub, solver=a.solver, block=a.block)
     if d == d_true:
         print("[+] SELFTEST: восстановленный ключ совпадает с исходным")
     elif d is not None:
