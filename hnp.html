@@ -60,9 +60,9 @@
 </div>
 
 <div class="card">
-  <h2>3 · Резерв: локальный LLL (медленно, прямо здесь)</h2>
+  <h2>3 · Локальный LLL (быстрый; при b=6–8 может не достать — тогда BKZ в Actions)</h2>
   <div class="row">
-    <div><label>Смещение b (бит)</label><input id="l_bits" value="6"></div>
+    <div><label>Смещение b (бит)</label><input id="l_bits" value="8"></div>
     <div><label>Суффикс c (0/1)</label><input id="l_suffix" value="0"></div>
     <div><label>Окно m (0 = авто)</label><input id="l_win" value="0"></div>
   </div>
@@ -78,6 +78,7 @@ const Nn=0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141n;
 const Gp=[0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798n,
           0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8n];
 const mn=x=>((x%Pp)+Pp)%Pp;
+const mnN=x=>((x%Nn)+Nn)%Nn;
 function modpow(b,e,m){b%=m;if(b<0n)b+=m;let r=1n;while(e>0n){if(e&1n)r=r*b%m;b=b*b%m;e>>=1n;}return r;}
 function jdbl(Pt){const X=Pt[0],Y=Pt[1],Z=Pt[2];const Y2=mn(Y*Y),S=mn(4n*X*Y2),M=mn(3n*X*X),X3=mn(M*M-2n*S),Y4=mn(Y2*Y2),Y3=mn(M*mn(S-X3)-8n*Y4),Z3=mn(2n*Y*Z);return[X3,Y3,Z3];}
 function jadd(P1,P2){const X1=P1[0],Y1=P1[1],Z1=P1[2],X2=P2[0],Y2=P2[1],Z2=P2[2];const Z1Z1=mn(Z1*Z1),Z2Z2=mn(Z2*Z2),U1=mn(X1*Z2Z2),U2=mn(X2*Z1Z1),S1=mn(Y1*Z2%Pp*Z2Z2),S2=mn(Y2*Z1%Pp*Z1Z1);if(U1===U2){if(S1===S2)return jdbl(P1);return null;}const H=mn(U2-U1),R=mn(S2-S1),H2=mn(H*H),H3=mn(H2*H),U1H2=mn(U1*H2),X3=mn(R*R-H3-2n*U1H2),Y3=mn(R*mn(U1H2-X3)-S1*H3%Pp),Z3=mn(H*Z1%Pp*Z2);return[X3,Y3,Z3];}
@@ -167,47 +168,80 @@ async function decryptRun(){
   el('decOut').textContent=txt||'(пусто — ключей не найдено)';
 }
 
-// ---------- локальный LLL (резерв; код сверен на синтетике) ----------
+// ---------- локальный LLL (резерв; инкрементальный ГШ, сверен с полной версией) ----------
 function hnpLLLCtx(rows,maxSteps){
   const n=rows.length,b=rows.map(r=>r.slice());
-  const bstar=[],Bn=[];
-  const mu=Array.from({length:n},()=>new Array(n).fill(0n));
   const FS=1n<<512n;
   const fpMul=(a,c)=>(a*c)>>512n,fpDiv=(a,c)=>(a<<512n)/c;
   const fpRoundHalf=(x)=>{const half=FS>>1n;return(x>=0n?x+half:x-half)/FS;};
   const dotFP=(u,v)=>{let s=0n;for(let i=0;i<u.length;i++)s+=fpMul(u[i],v[i]);return s;};
-  function recomputeGSO(from){for(let i=from;i<n;i++){let v=b[i].map(x=>x<<512n);for(let j=0;j<i;j++){const d=fpDiv(dotFP(v,bstar[j]),Bn[j]);mu[i][j]=d;for(let c=0;c<n;c++)v[c]-=fpMul(d,bstar[j][c]);}bstar[i]=v;Bn[i]=dotFP(v,v);}}
-  recomputeGSO(0);
-  return{b:b,mu:mu,bstar:bstar,Bn:Bn,k:1,steps:0,maxSteps:maxSteps,n:n,fpMul:fpMul,FS:FS,recomputeGSO:recomputeGSO,fpRoundHalf:fpRoundHalf};
+  const bs=[],bn=[],mu=[];
+  for(let i=0;i<n;i++)mu.push(null);
+  function gsoRow(i){let v=b[i].map(x=>x<<512n);const row=new Array(i).fill(0n);for(let j=0;j<i;j++){const d=fpDiv(dotFP(v,bs[j]),bn[j]);row[j]=d;for(let c=0;c<n;c++)v[c]-=fpMul(d,bs[j][c]);}bs[i]=v;bn[i]=dotFP(v,v);mu[i]=row;}
+  gsoRow(0);
+  return{b:b,bs:bs,bn:bn,mu:mu,k:1,steps:0,maxSteps:maxSteps,n:n,fpMul:fpMul,fpDiv:fpDiv,fpRoundHalf:fpRoundHalf,dotFP:dotFP,gsoRow:gsoRow,FS:FS,done:false,timedOut:false};
 }
 function hnpLLLChunk(ctx,maxIters){
   const S=ctx;let iters=0;
   while(S.k<S.n&&iters<maxIters){
     iters++;S.steps++;
-    if(S.steps>S.maxSteps)return{done:true,timedOut:true,steps:S.steps};
-    let changed=false;
+    if(S.steps>S.maxSteps){S.done=true;S.timedOut=true;break;}
+    if(!S.mu[S.k])S.gsoRow(S.k);
+    const qs=[];
     for(let j=S.k-1;j>=0;j--){
       const q=S.fpRoundHalf(S.mu[S.k][j]);
-      if(q!==0n){changed=true;
+      if(q!==0n){qs.push([j,q]);
         for(let c=0;c<S.n;c++)S.b[S.k][c]-=q*S.b[j][c];
         for(let i=0;i<j;i++)S.mu[S.k][i]-=q*S.mu[j][i];
         S.mu[S.k][j]-=q*S.FS;}
     }
-    if(changed)S.recomputeGSO(S.k);
+    if(qs.length){
+      const oldBnK=S.bn[S.k];
+      for(const[j,q]of qs)for(let c=0;c<S.n;c++)S.bs[S.k][c]-=S.fpMul(q,S.bs[j][c]);
+      const newBn=S.dotFP(S.bs[S.k],S.bs[S.k]);
+      for(let i=S.k+1;i<S.n;i++){
+        if(!S.mu[i])continue;
+        let corr=0n;
+        for(const[j,q]of qs)corr+=S.fpMul(S.fpMul(q,S.mu[i][j]),S.bn[j]);
+        S.mu[i][S.k]=S.fpDiv(S.fpMul(S.mu[i][S.k],oldBnK)-corr,newBn);
+      }
+      S.bn[S.k]=newBn;
+    }
     const mu2=S.fpMul(S.mu[S.k][S.k-1],S.mu[S.k][S.k-1]);
-    if(S.Bn[S.k]+S.fpMul(mu2,S.Bn[S.k-1])>=S.Bn[S.k-1]*99n/100n)S.k++;
-    else{const tmp=S.b[S.k-1];S.b[S.k-1]=S.b[S.k];S.b[S.k]=tmp;S.recomputeGSO(S.k-1);S.k=(S.k>1)?S.k-1:1;}
+    if(S.bn[S.k]+S.fpMul(mu2,S.bn[S.k-1])>=S.bn[S.k-1]*99n/100n)S.k++;
+    else{
+      const muK=S.mu[S.k][S.k-1];
+      for(let j=0;j<S.k-1;j++){const t=S.mu[S.k-1][j];S.mu[S.k-1][j]=S.mu[S.k][j];S.mu[S.k][j]=t;}
+      const oldBnK=S.bn[S.k],oldBnK1=S.bn[S.k-1];
+      const bsK1=S.bs[S.k-1].slice();
+      for(let c=0;c<S.n;c++)S.bs[S.k-1][c]=S.bs[S.k][c]+S.fpMul(muK,bsK1[c]);
+      S.bn[S.k-1]=S.bn[S.k]+S.fpMul(S.fpMul(muK,muK),oldBnK1);
+      const mu2n=S.fpDiv(S.fpMul(muK,oldBnK1),S.bn[S.k-1]);
+      S.mu[S.k][S.k-1]=mu2n;
+      for(let c=0;c<S.n;c++)S.bs[S.k][c]=bsK1[c]-S.fpMul(mu2n,S.bs[S.k-1][c]);
+      S.bn[S.k]=oldBnK1-S.fpMul(S.fpMul(mu2n,mu2n),S.bn[S.k-1]);
+      const tmp=S.b[S.k-1];S.b[S.k-1]=S.b[S.k];S.b[S.k]=tmp;
+      for(let i=S.k+1;i<S.n;i++){
+        if(!S.mu[i])continue;
+        const mik=S.mu[i][S.k-1],mikk=S.mu[i][S.k];
+        const nv1=S.fpDiv(S.fpMul(mikk,oldBnK)+S.fpMul(S.fpMul(muK,mik),oldBnK1),S.bn[S.k-1]);
+        const nv2=S.fpDiv(S.fpMul(mik,oldBnK1)-S.fpMul(S.fpMul(mu2n,nv1),S.bn[S.k-1]),S.bn[S.k]);
+        S.mu[i][S.k-1]=nv1;S.mu[i][S.k]=nv2;
+      }
+      S.k=(S.k>1)?S.k-1:1;
+    }
   }
-  return{done:S.k>=S.n,timedOut:false,steps:S.steps};
+  if(S.k>=S.n)S.done=true;
+  return{done:S.done,timedOut:S.timedOut,steps:S.steps};
 }
 function buildLattice(recs,bits,suffix){
   const B=1n<<BigInt(256-bits),K=B/2n;
   const inv2b=invN(1n<<BigInt(bits));
   const w=recs.map(r=>hexBig(r.e)*inv2b%Nn);
-  const u=recs.map(r=>mn(hexBig(r.sig.slice(64))-BigInt(suffix))*inv2b%Nn);
+  const u=recs.map(r=>mnN(mnN(hexBig(r.sig.slice(64))-BigInt(suffix))*inv2b));
   const mW=recs.length,a1inv=invN(w[0]);
   const A=[],C=[];
-  for(let i=1;i<mW;i++){const Ai=w[i]*a1inv%Nn;A.push(Ai);C.push(mn(mn(u[i]-Ai*u[0])+mn((Ai-1n)*K)));}
+  for(let i=1;i<mW;i++){const Ai=w[i]*a1inv%Nn;A.push(Ai);C.push(mnN(mnN(u[i]-Ai*u[0])+mnN((Ai-1n)*K)));}
   const dim=mW+1,rows=[];
   const row0=new Array(dim).fill(0n);row0[0]=1n;for(let i=0;i<mW-1;i++)row0[i+1]=A[i];rows.push(row0);
   for(let i=0;i<mW-1;i++){const r=new Array(dim).fill(0n);r[i+1]=-Nn;rows.push(r);}
