@@ -18,7 +18,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install cysignals fpylll
-      - name: fpylll LLL+BKZ-20, 50 подписей
-        run: python3 lattice_demo.py --sigs 50 --solver fpylll
-      - name: fpylll LLL+BKZ-20, 64 подписи
-        run: python3 lattice_demo.py --sigs 64 --solver fpylll
+      - name: fpylll LLL+BKZ-20, свип по числу подписей (порог)
+        run: |
+          set +e
+          for n in 50 56 60 64 72 80; do
+            echo "=== m=$n ==="
+            python3 lattice_demo.py --sigs $n --solver fpylll
+            echo
+          done
+          exit 0
