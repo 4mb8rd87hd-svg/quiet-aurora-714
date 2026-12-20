@@ -36,8 +36,8 @@
   <h2>0 · Пакет адресов (массовый режим)</h2>
   <label>API (Esplora / твой Worker)</label>
   <input id="bApi" value="https://green-dust-4cb4.gm52np4r9j.workers.dev/btc/api" spellcheck="false">
-  <label>Список bc1p-адресов (по одному в строке, до 500)</label>
-  <textarea id="bAddrs" style="min-height:90px" placeholder="bc1p…&#10;bc1p…"></textarea>
+  <label>Список bc1p-адресов (по одному в строке, до 1000)</label>
+  <textarea id="bAddrs" style="min-height:120px" placeholder="bc1p…&#10;bc1p…"></textarea>
   <div class="row">
     <div><label>Порог потраченных выходов</label><input id="bThr" value="55" inputmode="numeric"></div>
     <div><label>Макс. tx на адрес</label><input id="bMax" value="200" inputmode="numeric"></div>
@@ -385,8 +385,9 @@ async function batchScan(){
     });
   });
   BATCH=null;el('b_go').style.display='none';el('bOut').innerHTML='';
+  try { localStorage.setItem('hnp_addrs', el('bAddrs').value); } catch (_) {}
   if(!list.length){bStatus('Ни одного bc1p-адреса в списке.');return;}
-  if(list.length>500){list.length=500;}
+  if(list.length>1000){list.length=1000;}
   bStatus('Адресов: '+list.length+'. Этап 1/2 — статистика (порог '+thr+' потраченных выходов)…');
   const passed=[];
   await bPool(list.map(a=>({a:a})),async(x)=>{
@@ -610,6 +611,12 @@ async function localRun(){
   }
   showLog(lines.concat([`Ключ не найден за ${((Date.now()-t0)/1000).toFixed(0)} c. Используй Actions (BKZ).`]));
 }
+try {
+  const savedA = localStorage.getItem('hnp_addrs');
+  if (savedA && !el('bAddrs').value) el('bAddrs').value = savedA;
+  const savedT = localStorage.getItem('nlv_tok');
+  if (savedT && !el('gh_tok').value) el('gh_tok').value = savedT;
+} catch (_) {}
 </script>
 </body>
 </html>
