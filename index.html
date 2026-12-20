@@ -307,8 +307,8 @@ function parseDataset(text){
            c:sg.c===undefined?null:Number(sg.c)};});
   return{px:j.px.toLowerCase(),B,c,sigs};}
 function datasetSummary(ds){
-  const m=ds.sigs.length,adv=(m*Math.log2(ds.B)-256).toFixed(0);
-  return `m=${m}, B=${ds.B} (${Math.log2(ds.B)} бит/подпись), c=${ds.c}, P_x=${ds.px.slice(0,12)}…, преимущество ≈ ${adv} бит сверх ключа`;}
+  const m=ds.sigs.length,adv=(m*Math.log2(Number(ds.B))-256).toFixed(0);
+  return `m=${m}, B=${Number(ds.B)} (${Math.log2(Number(ds.B))} бит/подпись), c=${ds.c}, P_x=${ds.px.slice(0,12)}…, преимущество ≈ ${adv} бит сверх ключа`;}
 function liftX(x){const y2=mn(x*x%Pp*x%Pp+7n);const y=modpow(y2,(Pp+1n)/4n,Pp);return mn(y*y)===y2;}
 function parseQuick(){
   const px=$('q_px').value.trim().toLowerCase();
@@ -439,7 +439,7 @@ $('b_run').onclick=async()=>{
     const B=BigInt(ds.B);
     // 2) решётка
     const{rows,ctx}=buildLattice(S,E,C,B,Nn);
-    const adv=(ds.sigs.length*Math.log2(ds.B)-256).toFixed(0);
+    const adv=(ds.sigs.length*Math.log2(Number(ds.B))-256).toFixed(0);
     log(`Этап 2: решётка размерности ${rows.length}, преимущество ≈ ${adv} бит сверх ключа`);
     // 3) редукция
     const mode=$('solver').value;
@@ -476,12 +476,12 @@ $('b_run').onclick=async()=>{
   $('b_run').disabled=false;$('b_stop').disabled=true;};
 function hexToBytes(h){const a=[];for(let i=0;i<h.length;i+=2)a.push(parseInt(h.substr(i,2),16));return a;}
 function advice(ds){
-  const m=ds.sigs.length,adv=(m*Math.log2(ds.B)-256).toFixed(0);
-  if(m*Math.log2(ds.B)<=256)
-    return `Информации не хватает: ${m}·log2(${ds.B}) = ${(m*Math.log2(ds.B)).toFixed(0)} бит ≤ 256. Нужно больше подписей.`;
-  if(ds.B===64)
+  const m=ds.sigs.length,bits=Math.log2(Number(ds.B)),adv=(m*bits-256).toFixed(0);
+  if(m*bits<=256)
+    return `Информации не хватает: ${m}·log2(${Number(ds.B)}) = ${(m*bits).toFixed(0)} бит ≤ 256. Нужно больше подписей.`;
+  if(Number(ds.B)===64)
     return `Преимущество ≈ ${adv} бит, но при 6 битах/подпись чистому LLL нужен сильный BKZ (блок 40–60) и заметно больше подписей (по нашей калибровке — от ~75–90). Запустите в CI: python3 lattice_demo.py --from public.json --solver fpylll --block 60 — или сгенерируйте данные с B=256.`;
-  return `Преимущество ≈ ${adv} бит — на грани для LLL. Добавьте несколько подписей (каждая даёт +${Math.log2(ds.B)} бит) или используйте BKZ в CI (--solver fpylll).`;}
+  return `Преимущество ≈ ${adv} бит — на грани для LLL. Добавьте несколько подписей (каждая даёт +${bits} бит) или используйте BKZ в CI (--solver fpylll).`;}
 </script>
 <script>
 const PWD_HASH='602bd12231320b6c231b204707b14cbf5129282211c7f9f2bcfb5ffefae5dd65',SALT='nlv::';
