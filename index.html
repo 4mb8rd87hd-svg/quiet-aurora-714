@@ -32,8 +32,16 @@
 </style>
 </head>
 <body>
+<div id="gate" style="position:fixed;inset:0;background:#0b0e14;z-index:50;display:flex;align-items:center;justify-content:center">
+  <div style="text-align:center">
+    <h2 style="margin:0 0 12px">Закрытая лаборатория</h2>
+    <input id="pwd" type="password" placeholder="Пароль" style="max-width:240px;display:block;margin:auto">
+    <button id="b_gate" style="display:block;margin:10px auto 0">Войти</button>
+    <div id="gate_err" class="fail" style="margin-top:8px;font-size:13px"></div>
+  </div>
+</div>
 <h1>HNP-панель — разбор смещённых нонсов</h1>
-<div class="sub">Синтетическое воспроизведение инцидента Ledger 2026 (Schnorr/BIP340, k ≡ c mod B).
+<div class="sub">Лаборатория атаки на смещённые нонсы (Schnorr/BIP340, k ≡ c mod B).
 Всё считается локально в этой вкладке; данные — только синтетические или ваши собственные тестовые.</div>
 
 <div class="card">
@@ -46,7 +54,7 @@
       <label>Модуль сдвига B (бит утечки)</label>
       <select id="g_B">
         <option value="256">256 — 8 бит (быстрый режим)</option>
-        <option value="64">64 — 6 бит (инцидент Ledger)</option>
+        <option value="64">64 — 6 бит (классический режим)</option>
         <option value="16">16 — 4 бита (тяжёлый)</option>
       </select>
       <label>Сдвиг c (младшие биты нонса)</label><input id="g_c" type="number" value="1" min="0">
@@ -408,6 +416,19 @@ function advice(ds){
   if(ds.B===64)
     return `Преимущество ≈ ${adv} бит, но при 6 битах/подпись чистому LLL нужен сильный BKZ (блок 40–60) и заметно больше подписей (по нашей калибровке — от ~75–90). Запустите в CI: python3 lattice_demo.py --from public.json --solver fpylll --block 60 — или сгенерируйте данные с B=256.`;
   return `Преимущество ≈ ${adv} бит — на грани для LLL. Добавьте несколько подписей (каждая даёт +${Math.log2(ds.B)} бит) или используйте BKZ в CI (--solver fpylll).`;}
+</script>
+<script>
+const PWD_HASH='602bd12231320b6c231b204707b14cbf5129282211c7f9f2bcfb5ffefae5dd65',SALT='nlv::';
+async function shaHex(s){const d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map(b=>b.toString(16).padStart(2,'0')).join('');}
+async function gateTry(){
+  const h=await shaHex(SALT+document.getElementById('pwd').value);
+  if(h===PWD_HASH){sessionStorage.setItem('nlv_ok','1');
+    document.getElementById('gate').style.display='none';}
+  else document.getElementById('gate_err').textContent='Неверный пароль';}
+document.getElementById('b_gate').onclick=gateTry;
+document.getElementById('pwd').addEventListener('keydown',e=>{if(e.key==='Enter')gateTry();});
+if(sessionStorage.getItem('nlv_ok')==='1')document.getElementById('gate').style.display='none';
 </script>
 </body>
 </html>

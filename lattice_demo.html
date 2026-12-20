@@ -15,7 +15,7 @@
 </head>
 <body>
 <h2>Selftest: HNP + LLL — synthetic data only</h2>
-<div class="dim">Портировано с lattice_demo.py (проект Nonce Lattice Demo). Всё считается локально в этой вкладке.</div>
+<div class="dim">Портировано с lattice_demo.py. Всё считается локально в этой вкладке.</div>
 <p><button id="run" onclick="runAll()">Запустить самопроверку</button></p>
 <pre id="out">Нажми «Запустить». Три теста подряд: toy → fullA → fullB.</pre>
 <script>
@@ -193,7 +193,7 @@ async function runAll(){btn.disabled=true;
       (fA.ok?'ключ восстановлен, d·G == P_x: OK':'FAIL')+'  swaps='+fA.swaps+'  '+fA.ms+' мс';
     put(lines+'\n[3/3] fullB: считается (это самый долгий тест)…');
     const fB=await testFull(()=>{},pr('[3/3] fullB',lines),'fullB',64,64n);
-    lines+='\n[3] fullB: инцидент-режим, k ≡ 1 (mod 64), 64 подписи (dim '+fB.dim+'): '+
+    lines+='\n[3] fullB: режим 6 бит, k ≡ 1 (mod 64), 64 подписи (dim '+fB.dim+'): '+
       (fB.ok?'ключ восстановлен, d·G == P_x: OK':'FAIL')+'  swaps='+fB.swaps+'  '+fB.ms+' мс';
   }catch(e){lines+='\n[!] прервано: '+e.message;}
   put(lines+'\n\nГотово. Данные синтетические; реальный сценарий см. lattice_demo.py.');

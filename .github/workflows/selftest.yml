@@ -22,7 +22,7 @@ jobs:
       - run: pip install cysignals fpylll
       - name: LLL, B=256, m=64 (первый end-to-end прогон)
         run: python3 lattice_demo.py --sigs 64 --B 256 --solver fpylll
-      - name: BKZ-60 свип (B=64, инцидент-режим): где перелом
+      - name: BKZ-60 свип (B=64, режим 6 бит): где перелом
         run: |
           set +e
           for n in 64 76 88 100 120; do
