@@ -382,7 +382,7 @@ $('b_gen').onclick=()=>{
   }catch(e){$('data_info').textContent='Ошибка: '+e.message;}};
 
 function dsToJson(ds){
-  return JSON.stringify({px:ds.px,B:ds.B,c:ds.c,
+  return JSON.stringify({px:ds.px,B:Number(ds.B),c:Number(ds.c),
     sigs:ds.sigs.map(s=>({m:s.m,rx:s.rx,s:s.s,
       ...(s.e!==undefined?{e:s.e.toString(16)}:{}),
       ...(s.c!==null&&s.c!==undefined?{c:s.c}:{})}))},null,1);}
