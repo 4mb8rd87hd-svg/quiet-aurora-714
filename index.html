@@ -254,7 +254,9 @@ function flllSlice(st,ms){const end=Date.now()+ms,dim=st.dim;
     if(st.k>=dim)return true;
     if(!isFinite(st.Bn[st.k])||!isFinite(st.Bn[st.k-1]))flllRefresh(st);
     const k=st.k;
-    for(let j=k-1;j>=0;j--){const rn=Math.round(st.mu[k][j]);
+    for(let j=k-1;j>=0;j--){
+      if(!isFinite(st.mu[k][j])){flllRefresh(st);return false;}
+      const rn=Math.round(st.mu[k][j]);
       if(rn!==0){const rI=BigInt(rn);
         for(let t=0;t<dim;t++)st.B[k][t]-=rI*st.B[j][t];
         for(let t=0;t<j;t++)st.mu[k][t]-=rn*st.mu[j][t];
