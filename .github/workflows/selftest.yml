@@ -1,0 +1,24 @@
+name: selftest
+
+on: [push, workflow_dispatch]
+
+jobs:
+  pure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: stdlib selftest, 64 подписи (k ≡ 1 mod 64)
+        run: python3 lattice_demo.py --sigs 64
+      - name: пограничный случай, 50 подписей (чистый LLL; не-находение — ожидаемо)
+        run: |
+          python3 lattice_demo.py --sigs 50 || echo "50 подписей: LLL не нашёл ключ — на грани, см. README"
+
+  fpylll:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install fpylll
+      - name: fpylll LLL+BKZ-20, 50 подписей
+        run: python3 lattice_demo.py --sigs 50 --solver fpylll
+      - name: fpylll LLL+BKZ-20, 64 подписи
+        run: python3 lattice_demo.py --sigs 64 --solver fpylll
