@@ -196,7 +196,7 @@ async function runAll(){btn.disabled=true;
     lines+='\n[3] fullB: инцидент-режим, k ≡ 1 (mod 64), 64 подписи (dim '+fB.dim+'): '+
       (fB.ok?'ключ восстановлен, d·G == P_x: OK':'FAIL')+'  swaps='+fB.swaps+'  '+fB.ms+' мс';
   }catch(e){lines+='\n[!] прервано: '+e.message;}
-  put(lines+'\n\nГотово. Данные синтетические; реальный сценарий см. lattice_demo.py / README.');
+  put(lines+'\n\nГотово. Данные синтетические; реальный сценарий см. lattice_demo.py.');
   btn.disabled=false;}
 </script>
 </body>

@@ -11,7 +11,7 @@ jobs:
         run: python3 lattice_demo.py --sigs 64
       - name: пограничный случай, 50 подписей (чистый LLL; не-находение — ожидаемо)
         run: |
-          python3 lattice_demo.py --sigs 50 || echo "50 подписей: LLL не нашёл ключ — на грани, см. README"
+          python3 lattice_demo.py --sigs 50 || echo "50 подписей: LLL не нашёл ключ — на грани"
 
   fpylll:
     runs-on: ubuntu-latest
