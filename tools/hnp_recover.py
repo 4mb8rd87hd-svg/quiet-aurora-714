@@ -270,6 +270,10 @@ def main():
     ap.add_argument("--summary", default="summary.txt", help="файл сводки (без ключей)")
     a = ap.parse_args()
 
+    bits_list = [int(x) for x in str(a.bits).split(",") if x.strip()]
+    if not bits_list:
+        bits_list = [6]
+
     win_auto = {6: 52, 7: 44, 8: 37, 9: 34, 10: 31, 11: 28, 12: 26, 13: 24, 14: 22, 16: 20}
     m_win_arg = str(a.window)
     if m_win_arg == "all":
@@ -283,7 +287,6 @@ def main():
         sys.exit(0)
     groups = group_by_key(recs)
     suffixes = [0, 1] if a.suffix == "auto" else [int(a.suffix)]
-    bits_list = [int(x) for x in str(a.bits).split(",") if x.strip()]
 
     lines = []          # сводка (без ключей)
     findings = []       # полные находки (с ключами)
