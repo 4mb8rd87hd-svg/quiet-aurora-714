@@ -1,0 +1,96 @@
+name: hnp-recover
+
+on:
+  workflow_dispatch:
+    inputs:
+      records_b64:
+        description: 'JSONL-выгрузка (base64 от gzip — пакет из окна «Реальные данные»); путь ниже игнорируется, если заполнено'
+        default: ''
+        required: false
+      records:
+        description: 'Путь к JSONL в репозитории (если пакет не задан)'
+        default: 'input/records.jsonl'
+        required: false
+      bits:
+        description: 'Смещение нонсов b (бит суффикса)'
+        default: '6'
+        required: false
+      suffix:
+        description: 'Суффикс c: 0 | 1 | auto'
+        default: 'auto'
+        required: false
+      window:
+        description: 'Окно m подписей (0 = авто: 52/44/37…)'
+        default: '0'
+        required: false
+      block:
+        description: 'Размер блока BKZ'
+        default: '20'
+        required: false
+      password:
+        description: 'Пароль шифрования находок (AES, обязателен — артефакт публичный!)'
+        default: ''
+        required: true
+
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: fpylll (быстрый путь) или CLI fplll (резерв)
+        run: |
+          pip install cysignals fpylll || true
+          if ! python3 -c "import fpylll" 2>/dev/null; then
+            sudo apt-get update && sudo apt-get install -y fplll
+          fi
+
+      - name: Подготовка записей
+        run: |
+          if [ -n "${{ github.event.inputs.records_b64 }}" ]; then
+            python3 - <<'PYEOF'
+          import base64, gzip
+          raw = base64.b64decode("""${{ github.event.inputs.records_b64 }}""".strip())
+          if raw[:2] == b"\x1f\x8b":
+              raw = gzip.decompress(raw)
+          open("records.jsonl", "wb").write(raw)
+          print("записей:", sum(1 for l in raw.decode("utf-8", "ignore").splitlines() if l.strip()))
+          PYEOF
+          else
+            cp "${{ github.event.inputs.records }}" records.jsonl
+          fi
+
+      - name: Восстановление
+        run: |
+          python3 tools/hnp_recover.py records.jsonl \
+            --bits "${{ github.event.inputs.bits }}" \
+            --suffix "${{ github.event.inputs.suffix }}" \
+            --window "${{ github.event.inputs.window }}" \
+            --block "${{ github.event.inputs.block }}" \
+            --out findings.jsonl --summary summary.txt
+
+      - name: Сводка (без ключей)
+        if: always()
+        run: |
+          if [ -f summary.txt ]; then cat summary.txt >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Шифрование находок (пароль обязателен)
+        if: always()
+        run: |
+          if [ ! -f findings.jsonl ]; then echo "находок нет" > findings.jsonl; fi
+          openssl enc -aes-256-cbc -pbkdf2 -iter 10000 -salt \
+            -in findings.jsonl -out findings.enc \
+            -pass pass:"${{ github.event.inputs.password }}"
+
+      - name: Зашифрованные находки
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: findings-encrypted
+          path: findings.enc
+          if-no-files-found: ignore
+          retention-days: 1

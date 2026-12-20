@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Доп. окно — реальные данные (HNP-восстановление)</title>
+<style>
+  :root{color-scheme:dark}
+  body{font:14px/1.5 -apple-system,'Segoe UI',sans-serif;background:#0b0e14;color:#d7e0f0;margin:0;padding:16px;max-width:860px;margin-inline:auto}
+  h1{font-size:19px;margin:4px 0 2px}
+  .sub{color:#7a879c;font-size:12.5px;margin-bottom:16px}
+  .card{background:#131a26;border:1px solid #223047;border-radius:12px;padding:14px;margin-bottom:14px}
+  .card h2{font-size:15px;margin:0 0 10px;color:#9fc2ff}
+  label{display:block;font-size:12.5px;color:#8fa3bd;margin:8px 0 3px}
+  input,textarea{width:100%;box-sizing:border-box;background:#0b0e14;color:#d7e0f0;border:1px solid #2c3e5a;border-radius:8px;padding:8px;font:13px ui-monospace,monospace}
+  textarea{min-height:120px}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  .row>div{flex:1;min-width:100px}
+  button{font:14px/1 -apple-system;padding:10px 16px;border-radius:10px;border:0;background:#2f6fed;color:#fff;margin-top:10px}
+  button:disabled{opacity:.4}
+  button.alt{background:#2c3e5a}
+  button.ok{background:#2f8f57}
+  pre{white-space:pre-wrap;font:12px ui-monospace,monospace;background:#0b0e14;border:1px solid #223047;border-radius:8px;padding:10px;max-height:280px;overflow:auto;margin:8px 0 0}
+  .ok{color:#7fe08f;font-weight:600}
+  .fail{color:#ff8f8f;font-weight:600}
+  .key{font:13px ui-monospace,monospace;word-break:break-all;background:#0b0e14;border:1px solid #3f8f5f;border-radius:8px;padding:10px;margin-top:8px;color:#9fe6a0}
+  .note{font-size:12px;color:#7a879c;margin-top:8px}
+  a{color:#9fc2ff}
+</style>
+</head>
+<body>
+<h1>Доп. окно — реальные данные</h1>
+<div class="sub">HNP-восстановление ключей по JSONL-выгрузке лаборатории bc1p (pubkey, sig, m, e). Быстрый путь — BKZ в GitHub Actions; локальный LLL — резерв. Ключи из этого окна никуда не сохраняются.</div>
+
+<div class="card">
+  <h2>1 · Вставь JSONL</h2>
+  <textarea id="recs" placeholder='{"pubkey":"…","sig":"…","m":"…","e":"…","txid":"…","vin":0,"height":872861}'></textarea>
+  <div class="row">
+    <div><button id="b_parse" onclick="parseRecs()">Разобрать</button></div>
+    <div><button id="b_pack" class="alt" onclick="packRun()">Пакет для Actions</button></div>
+  </div>
+  <div class="note" id="info">Данные не разобраны.</div>
+  <pre id="log" style="display:none"></pre>
+</div>
+
+<div class="card">
+  <h2>2 · Быстрый путь: GitHub Actions (BKZ-20, секунды-минуты)</h2>
+  <div class="note">
+    1. «Пакет для Actions» выше → скопируй строку base64.<br>
+    2. Открой <a href="https://github.com/4mb8rd87hd-svg/quiet-aurora-714/actions/workflows/hnp-recover.yml" target="_blank">Actions → hnp-recover → Run workflow</a>.<br>
+    3. В поле <b>records_b64</b> вставь пакет, в <b>password</b> — любой пароль (он понадобится для расшифровки), b=6, suffix=auto.<br>
+    4. После прогона скачай артефакт <b>findings-encrypted</b> и расшифруй его ниже.
+  </div>
+  <label>findings.enc (артефакт)</label>
+  <input id="encFile" type="file" accept=".enc">
+  <label>Пароль</label>
+  <input id="encPass" type="password">
+  <button id="b_dec" class="ok" onclick="decryptRun()">Расшифровать находки</button>
+  <div class="key" id="decOut" style="display:none"></div>
+</div>
+
+<div class="card">
+  <h2>3 · Резерв: локальный LLL (медленно, прямо здесь)</h2>
+  <div class="row">
+    <div><label>Смещение b (бит)</label><input id="l_bits" value="6"></div>
+    <div><label>Суффикс c (0/1)</label><input id="l_suffix" value="0"></div>
+    <div><label>Окно m (0 = авто)</label><input id="l_win" value="0"></div>
+  </div>
+  <button id="b_local" onclick="localRun()">Запустить локально</button>
+  <div class="key" id="localOut" style="display:none"></div>
+</div>
+
+<script>
+'use strict';
+// ---------- secp256k1 ----------
+const Pp=2n**256n-2n**32n-977n;
+const Nn=0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141n;
+const Gp=[0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798n,
+          0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8n];
+const mn=x=>((x%Pp)+Pp)%Pp;
+function modpow(b,e,m){b%=m;if(b<0n)b+=m;let r=1n;while(e>0n){if(e&1n)r=r*b%m;b=b*b%m;e>>=1n;}return r;}
+function jdbl(Pt){const X=Pt[0],Y=Pt[1],Z=Pt[2];const Y2=mn(Y*Y),S=mn(4n*X*Y2),M=mn(3n*X*X),X3=mn(M*M-2n*S),Y4=mn(Y2*Y2),Y3=mn(M*mn(S-X3)-8n*Y4),Z3=mn(2n*Y*Z);return[X3,Y3,Z3];}
+function jadd(P1,P2){const X1=P1[0],Y1=P1[1],Z1=P1[2],X2=P2[0],Y2=P2[1],Z2=P2[2];const Z1Z1=mn(Z1*Z1),Z2Z2=mn(Z2*Z2),U1=mn(X1*Z2Z2),U2=mn(X2*Z1Z1),S1=mn(Y1*Z2%Pp*Z2Z2),S2=mn(Y2*Z1%Pp*Z1Z1);if(U1===U2){if(S1===S2)return jdbl(P1);return null;}const H=mn(U2-U1),R=mn(S2-S1),H2=mn(H*H),H3=mn(H2*H),U1H2=mn(U1*H2),X3=mn(R*R-H3-2n*U1H2),Y3=mn(R*mn(U1H2-X3)-S1*H3%Pp),Z3=mn(H*Z1%Pp*Z2);return[X3,Y3,Z3];}
+function pmul(k,pt=Gp){let R=null,P=[pt[0],pt[1],1n];while(k>0n){if(k&1n)R=(R===null)?P.slice():jadd(R,P);P=jdbl(P);k>>=1n;}if(R===null)return null;const zi=modpow(R[2],Pp-2n,Pp),zi2=zi*zi%Pp;return[mn(R[0]*zi2),mn(R[1]*zi2%Pp*zi)];}
+function hexBig(h){let v=0n;for(let i=0;i<h.length;i++)v=v*16n+BigInt(parseInt(h[i],16));return v;}
+function bigHex(v){return v.toString(16).padStart(64,'0');}
+function invN(a){return modpow(((a%Nn)+Nn)%Nn,Nn-2n,Nn);}
+function checkKey(d,pubX){const g=pmul(d);return !!g&&g[0]===pubX;}
+// ---------- SHA-256 удалён: дешёвых проверок больше нет, только решётка ----------
+
+// ---------- разбор ----------
+const el=id=>document.getElementById(id);
+function showLog(lines){const p=el('log');p.style.display='block';p.textContent=lines.join('\n');}
+let G=null; // {pub, recs:[{sig,m,e,txid,vin,height}]}
+
+function parseRecs(){
+  G=null;
+  const out=[];let bad=0;
+  el('recs').value.split('\n').map(l=>l.trim()).filter(Boolean).forEach(l=>{
+    try{const o=JSON.parse(l);
+      if(!o.pubkey||!o.sig||!o.m||!o.e){bad++;return;}
+      out.push({pubkey:o.pubkey,sig:o.sig,m:o.m,e:o.e,txid:o.txid||'',vin:o.vin||0,height:o.height||0});
+    }catch(_){bad++;}
+  });
+  const groups={};
+  out.forEach(r=>{(groups[r.pubkey]=groups[r.pubkey]||[]).push(r);});
+  let best=null,bp=null;
+  for(const p in groups)if(!best||groups[p].length>best.length){best=groups[p];bp=p;}
+  best&&best.sort((a,b)=>(a.height-b.height)||(a.txid<b.txid?-1:a.txid>b.txid?1:0)||(a.vin-b.vin));
+  G=best?{pub:bp,recs:best}:null;
+  el('info').textContent=G?`Записей: ${out.length}, ключей: ${Object.keys(groups).length}. Беру ${bp.slice(0,16)}… (${best.length} подписей, высоты ${best[0].height}–${best[best.length-1].height})${bad?`, битых строк: ${bad}`:''}`:`Годных записей нет.`;
+  return G;
+}
+
+function showKey(title,hex){showLog([`✓ КЛЮЧ ВОССТАНОВЛЕН — ${title} (проверен на кривой dG=Q):`,hex]);}
+
+// ---------- пакет для Actions ----------
+async function packRun(){
+  if(!parseRecs())return;
+  const lines=G.recs.map(r=>JSON.stringify({pubkey:r.pubkey,sig:r.sig,m:r.m,e:r.e,sighash_type:0,txid:r.txid,vin:r.vin,height:r.height,annex:false}));
+  const text=lines.join('\n')+'\n';
+  let b64=null,gz='gzip';
+  if(typeof CompressionStream!=='undefined'){
+    try{
+      const buf=await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+      const arr=new Uint8Array(buf);let bin='';for(const x of arr)bin+=String.fromCharCode(x);
+      b64=btoa(bin);
+    }catch(_){}
+  }
+  if(b64===null){gz='без сжатия';b64=btoa(text);}
+  showLog([`Пакет собран (${G.recs.length} записей, ${gz}): скопируй строку ниже в поле records_b64 воркфлоу.`,
+           '']); 
+  const p=el('log');
+  const ta=document.createElement('textarea');
+  ta.value=b64;ta.style.width='100%';ta.style.height='90px';ta.style.background='#0b0e14';ta.style.color='#9fe6a0';
+  ta.style.border='1px solid #2c3e5a';ta.style.borderRadius='8px';ta.style.padding='8px';
+  ta.style.font='11px ui-monospace,monospace';
+  p.appendChild(ta);
+  const btn=document.createElement('button');
+  btn.className='alt';btn.textContent='Копировать пакет';
+  btn.onclick=async()=>{ta.select();try{await navigator.clipboard.writeText(ta.value);btn.textContent='✓ Скопирован';}catch(_){document.execCommand('copy');btn.textContent='✓ Скопирован';}};
+  p.appendChild(document.createElement('br'));
+  p.appendChild(btn);
+}
+
+// ---------- расшифровка findings.enc (openssl -aes-256-cbc -pbkdf2 -iter 10000) ----------
+async function decryptRun(){
+  const f=el('encFile').files[0],pass=el('encPass').value;
+  if(!f||!pass){el('decOut').style.display='block';el('decOut').textContent='Нужен файл .enc и пароль.';return;}
+  const buf=new Uint8Array(await f.arrayBuffer());
+  const hdr=new TextDecoder().decode(buf.slice(0,8));
+  if(hdr!=='Salted__'){el('decOut').style.display='block';el('decOut').textContent='Не openssl-файл (нет Salted__ заголовка).';return;}
+  const salt=buf.slice(8,16),data=buf.slice(16);
+  const base=new TextEncoder().encode(pass);
+  const km=await crypto.subtle.importKey('raw',base,'PBKDF2',false,['deriveBits']);
+  // EVP_BytesToKey-совместимая конкатенация: PBKDF2 даёт только один блок — используем два вызова (ключ+IV как в openssl через один поток байт)
+  // openssl -pbkdf2: PBKDF2(SHA-256, 10000) → 32 байта ключа + 16 байт IV одним потоком
+  const bitsBuf=await crypto.subtle.deriveBits({name:'PBKDF2',salt:base.length?salt:salt,iterations:10000,hash:'SHA-256'},km,48*8);
+  const all=new Uint8Array(bitsBuf);
+  const key=all.slice(0,32),iv=all.slice(32,48);
+  const dk=await crypto.subtle.importKey('raw',key,'AES-CBC',false,['decrypt']);
+  let plain;
+  try{plain=await crypto.subtle.decrypt({name:'AES-CBC',iv},dk,data);}
+  catch(e){el('decOut').style.display='block';el('decOut').textContent='Не расшифровывается — пароль другой?';return;}
+  const txt=new TextDecoder().decode(plain);
+  el('decOut').style.display='block';
+  el('decOut').textContent=txt||'(пусто — ключей не найдено)';
+}
+
+// ---------- локальный LLL (резерв; код сверен на синтетике) ----------
+function hnpLLLCtx(rows,maxSteps){
+  const n=rows.length,b=rows.map(r=>r.slice());
+  const bstar=[],Bn=[];
+  const mu=Array.from({length:n},()=>new Array(n).fill(0n));
+  const FS=1n<<512n;
+  const fpMul=(a,c)=>(a*c)>>512n,fpDiv=(a,c)=>(a<<512n)/c;
+  const fpRoundHalf=(x)=>{const half=FS>>1n;return(x>=0n?x+half:x-half)/FS;};
+  const dotFP=(u,v)=>{let s=0n;for(let i=0;i<u.length;i++)s+=fpMul(u[i],v[i]);return s;};
+  function recomputeGSO(from){for(let i=from;i<n;i++){let v=b[i].map(x=>x<<512n);for(let j=0;j<i;j++){const d=fpDiv(dotFP(v,bstar[j]),Bn[j]);mu[i][j]=d;for(let c=0;c<n;c++)v[c]-=fpMul(d,bstar[j][c]);}bstar[i]=v;Bn[i]=dotFP(v,v);}}
+  recomputeGSO(0);
+  return{b:b,mu:mu,bstar:bstar,Bn:Bn,k:1,steps:0,maxSteps:maxSteps,n:n,fpMul:fpMul,FS:FS,recomputeGSO:recomputeGSO,fpRoundHalf:fpRoundHalf};
+}
+function hnpLLLChunk(ctx,maxIters){
+  const S=ctx;let iters=0;
+  while(S.k<S.n&&iters<maxIters){
+    iters++;S.steps++;
+    if(S.steps>S.maxSteps)return{done:true,timedOut:true,steps:S.steps};
+    let changed=false;
+    for(let j=S.k-1;j>=0;j--){
+      const q=S.fpRoundHalf(S.mu[S.k][j]);
+      if(q!==0n){changed=true;
+        for(let c=0;c<S.n;c++)S.b[S.k][c]-=q*S.b[j][c];
+        for(let i=0;i<j;i++)S.mu[S.k][i]-=q*S.mu[j][i];
+        S.mu[S.k][j]-=q*S.FS;}
+    }
+    if(changed)S.recomputeGSO(S.k);
+    const mu2=S.fpMul(S.mu[S.k][S.k-1],S.mu[S.k][S.k-1]);
+    if(S.Bn[S.k]+S.fpMul(mu2,S.Bn[S.k-1])>=S.Bn[S.k-1]*99n/100n)S.k++;
+    else{const tmp=S.b[S.k-1];S.b[S.k-1]=S.b[S.k];S.b[S.k]=tmp;S.recomputeGSO(S.k-1);S.k=(S.k>1)?S.k-1:1;}
+  }
+  return{done:S.k>=S.n,timedOut:false,steps:S.steps};
+}
+function buildLattice(recs,bits,suffix){
+  const B=1n<<BigInt(256-bits),K=B/2n;
+  const inv2b=invN(1n<<BigInt(bits));
+  const w=recs.map(r=>hexBig(r.e)*inv2b%Nn);
+  const u=recs.map(r=>mn(hexBig(r.sig.slice(64))-BigInt(suffix))*inv2b%Nn);
+  const mW=recs.length,a1inv=invN(w[0]);
+  const A=[],C=[];
+  for(let i=1;i<mW;i++){const Ai=w[i]*a1inv%Nn;A.push(Ai);C.push(mn(mn(u[i]-Ai*u[0])+mn((Ai-1n)*K)));}
+  const dim=mW+1,rows=[];
+  const row0=new Array(dim).fill(0n);row0[0]=1n;for(let i=0;i<mW-1;i++)row0[i+1]=A[i];rows.push(row0);
+  for(let i=0;i<mW-1;i++){const r=new Array(dim).fill(0n);r[i+1]=-Nn;rows.push(r);}
+  const rt=new Array(dim).fill(0n);for(let i=0;i<mW-1;i++)rt[i+1]=C[i];rt[dim-1]=K;rows.push(rt);
+  return{rows:rows,w:w,u:u,B:B,K:K,dim:dim};
+}
+async function localRun(){
+  if(!parseRecs())return;
+  const bits=parseInt(el('l_bits').value,10)||6;
+  const suffix=parseInt(el('l_suffix').value,10)===1?1:0;
+  const winAuto={6:52,7:44,8:37,9:34,10:31,11:28,12:26};
+  let mW=parseInt(el('l_win').value,10)||winAuto[bits]||Math.max(16,256/Math.max(1,bits-1));
+  if(G.recs.length<mW){showLog([`Нужно ≥${mW} подписей, есть ${G.recs.length}.`]);return;}
+  const lines=[];const t0=Date.now();
+  const pubX=hexBig(G.pub);
+  for(let st=0;st+mW<=G.recs.length;st+=mW){
+    const slice=G.recs.slice(st,st+mW);
+    const lat=buildLattice(slice,bits,suffix);
+    const ctx=hnpLLLCtx(lat.rows,400000);
+    lines.push(`Окно [${st},${st+mW}): LLL ${ctx.n}d…`);showLog(lines);
+    await new Promise(r=>setTimeout(r,0));
+    let res=hnpLLLChunk(ctx,300);
+    while(!res.done){res=hnpLLLChunk(ctx,300);await new Promise(r=>setTimeout(r,0));}
+    lines.push(`  шагов ${res.steps}, ${((Date.now()-t0)/1000).toFixed(0)} c`);showLog(lines);
+    let ok=false;
+    for(const v of ctx.b)for(const sgn of [1n,-1n]){
+      const last=sgn*v[lat.dim-1];
+      if(last!==lat.K)continue;
+      const a1=sgn*v[0],k1p=a1+lat.K;
+      if(k1p<0n||k1p>=lat.B)continue;
+      const d=mn(mn(lat.u[0]-k1p)*invN(lat.w[0]));
+      if(checkKey(d,pubX)){showKey(`решётка, окно ${st}`,bigHex(d));return;}
+    }
+    lines.push('  кандидатов нет — следующее окно…');showLog(lines);
+    await new Promise(r=>setTimeout(r,0));
+  }
+  showLog(lines.concat([`Ключ не найден за ${((Date.now()-t0)/1000).toFixed(0)} c. Используй Actions (BKZ).`]));
+}
+</script>
+</body>
+</html>
