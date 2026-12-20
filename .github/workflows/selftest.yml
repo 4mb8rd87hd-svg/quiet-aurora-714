@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: pip install fpylll
+      - run: pip install cysignals fpylll
       - name: fpylll LLL+BKZ-20, 50 подписей
         run: python3 lattice_demo.py --sigs 50 --solver fpylll
       - name: fpylll LLL+BKZ-20, 64 подписи
