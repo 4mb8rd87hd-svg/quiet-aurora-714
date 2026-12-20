@@ -68,6 +68,19 @@
       <button id="b_load">Разобрать JSON</button>
     </div>
   </div>
+
+  <h2 style="margin-top:14px">1b · Быстрый ввод своих подписей</h2>
+  <label>P_x (64 hex)</label><input id="q_px" placeholder="x-only pubkey, 64 hex">
+  <label>Подписи — по одной в строке: rx:s:m или rx:s:e — или просто 128 hex одним куском</label>
+  <textarea id="q_sigs" placeholder="b8b8…:05d1…:0e5b…   (или 128 hex = R‖s, 64 байта)"></textarea>
+  <label>Доп. список m или e — по одному на строку (если в строках нет третьего поля)</label>
+  <textarea id="q_me" style="min-height:70px"></textarea>
+  <div class="row">
+    <div><label><input type="checkbox" id="q_sfirst"> кусок 64 байта — это s‖R (иначе R‖s, как в BIP340)</label></div>
+    <div><label><input type="checkbox" id="q_ise"> поле/список — это готовые e (иначе — сообщения m)</label></div>
+  </div>
+  <button id="b_quick">Разобрать подписи</button>
+
   <div class="note" id="data_info">Данные не выбраны.</div>
 </div>
 
@@ -296,6 +309,44 @@ function parseDataset(text){
 function datasetSummary(ds){
   const m=ds.sigs.length,adv=(m*Math.log2(ds.B)-256).toFixed(0);
   return `m=${m}, B=${ds.B} (${Math.log2(ds.B)} бит/подпись), c=${ds.c}, P_x=${ds.px.slice(0,12)}…, преимущество ≈ ${adv} бит сверх ключа`;}
+function liftX(x){const y2=mn(x*x%Pp*x%Pp+7n);const y=modpow(y2,(Pp+1n)/4n,Pp);return mn(y*y)===y2;}
+function parseQuick(){
+  const px=$('q_px').value.trim().toLowerCase();
+  if(!/^[0-9a-f]{64}$/.test(px))throw new Error('P_x: нужно 64 hex');
+  const B=Number($('g_B').value),c=Number($('g_c').value);
+  if(!(c>=0&&c<B))throw new Error('c: 0 ≤ c < B (возьми значения из блока генератора)');
+  const sfirst=$('q_sfirst').checked,ise=$('q_ise').checked;
+  const meLines=$('q_me').value.split('\n').map(s=>s.trim()).filter(s=>s.length>0);
+  const lines=$('q_sigs').value.split('\n').map(s=>s.trim()).filter(s=>s.length>0);
+  if(!lines.length)throw new Error('Ни одной подписи');
+  const pxb=bigTo32(BigInt('0x'+px)),out=[];
+  for(let i=0;i<lines.length;i++){
+    const ln=lines[i];let rx,s,me=null;
+    const parts=ln.split(':').map(t=>t.trim()).filter(t=>t.length>0);
+    if(parts.length>=2){
+      const a=parts[0],b=parts[1];
+      if(!/^[0-9a-fA-F]{64}$/.test(a)||!/^[0-9a-fA-F]{64}$/.test(b))
+        throw new Error('строка '+(i+1)+': rx и s должны быть по 64 hex');
+      rx=(sfirst?b:a).toLowerCase();s=(sfirst?a:b).toLowerCase();
+      if(parts.length>=3)me=parts[2];
+    }else if(/^[0-9a-fA-F]{128}$/.test(ln)){
+      const a=ln.slice(0,64),b=ln.slice(64);
+      rx=(sfirst?b:a).toLowerCase();s=(sfirst?a:b).toLowerCase();
+    }else throw new Error('строка '+(i+1)+': формат — rx:s:m, rx:s:e или 128 hex (R‖s)');
+    if(me===null){
+      if(i>=meLines.length)throw new Error('строке '+(i+1)+' не хватает m/e в доп. списке');
+      me=meLines[i];}
+    me=me.toLowerCase();
+    if(!/^[0-9a-fA-F]+$/.test(me))throw new Error('строка '+(i+1)+': m/e не hex');
+    if(!liftX(BigInt('0x'+rx)))
+      throw new Error('строка '+(i+1)+': R_x не лежит на кривой — проверь порядок (галка s‖R)');
+    let m,e;
+    if(ise){e=BigInt('0x'+me)%Nn;m=bigTo32(BigInt(i));}
+    else{m=me;
+      if(!/^[0-9a-fA-F]{64}$/.test(m))throw new Error('строка '+(i+1)+': m должно быть 64 hex (32 байта)');
+      e=challenge(hexToBytes(rx),pxb,hexToBytes(m));}
+    out.push({m:m,rx:rx,s:s,e:e});}
+  return{px:px,B,c,sigs:out};}
 // ================= UI =================
 const $=id=>document.getElementById(id);
 const logEl=$('log');let logLines=[];
@@ -332,7 +383,9 @@ $('b_gen').onclick=()=>{
 
 function dsToJson(ds){
   return JSON.stringify({px:ds.px,B:ds.B,c:ds.c,
-    sigs:ds.sigs.map(s=>({m:s.m,rx:s.rx,s:s.s,...(s.c!==null?{c:s.c}:{})}))},null,1);}
+    sigs:ds.sigs.map(s=>({m:s.m,rx:s.rx,s:s.s,
+      ...(s.e!==undefined?{e:s.e.toString(16)}:{}),
+      ...(s.c!==null&&s.c!==undefined?{c:s.c}:{})}))},null,1);}
 $('b_dl').onclick=()=>{
   if(!DATA)return;
   const blob=new Blob([DATA.json],{type:'application/json'});
@@ -353,6 +406,19 @@ $('b_load').onclick=()=>{
     log('Разобран внешний датасет: '+datasetSummary(p.ds));
   }catch(e){$('data_info').textContent='Ошибка разбора: '+e.message;}};
 
+$('b_quick').onclick=()=>{
+  try{
+    document.querySelector('input[name=src][value=own]').checked=true;
+    const ds=parseQuick();
+    DATA={ds:ds,json:dsToJson(ds)};
+    $('data_info').textContent='Загружено: '+datasetSummary(ds);
+    $('b_dl').disabled=false;
+    log('Разобраны свои подписи: '+ds.sigs.length+' шт.; R на кривой ✓; e '+
+      ($('q_ise').checked?'приняты как есть':'вычислены из m'));
+    setRes('<span class="ok">Подписи разобраны.</span> Запускай атаку (п.2).');
+    showKey('—');$('res_key').style.display='none';
+  }catch(e){$('data_info').textContent='Ошибка: '+e.message;}};
+
 $('b_stop').onclick=()=>{STOP=true;$('b_stop').disabled=true;log('Остановлено пользователем.');};
 
 $('b_run').onclick=async()=>{
@@ -365,7 +431,7 @@ $('b_run').onclick=async()=>{
     const pxb=bigTo32(BigInt('0x'+ds.px)),S=[],E=[],C=[];
     for(let i=0;i<ds.sigs.length;i++){
       const sg=ds.sigs[i];
-      E.push(challenge(hexToBytes(sg.rx),pxb,hexToBytes(sg.m)));
+      E.push(sg.e!==undefined?sg.e:challenge(hexToBytes(sg.rx),pxb,hexToBytes(sg.m)));
       S.push(BigInt('0x'+sg.s));
       C.push(BigInt(sg.c===null?ds.c:sg.c));
       if(i%16===0){bar('pb_e',100*i/ds.sigs.length);await sleep(0);if(STOP)throw new Error('остановлено');}}
