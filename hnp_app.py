@@ -39,7 +39,7 @@ import hnp_recover as rec  # noqa: E402
 P = 2**256 - 2**32 - 977
 N = rec.N
 G = rec.G
-DEFAULT_API = "https://mempool.space/api"
+DEFAULT_API = "https://green-dust-4cb4.gm52np4r9j.workers.dev/btc/api"  # Cloudflare Worker: быстрее mempool.space без 429
 PAGE = 25
 MAX_TX_PER_ADDR = 200
 HNP_FS = 1 << 512
