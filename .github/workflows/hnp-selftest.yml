@@ -1,0 +1,66 @@
+name: hnp-selftest
+
+on:
+  workflow_dispatch:
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: fpylll (быстрый путь) или CLI fplll (резерв)
+        run: |
+          pip install cysignals fpylll || true
+          if ! python3 -c "import fpylll" 2>/dev/null; then
+            sudo apt-get update && sudo apt-get install -y fplll
+          fi
+
+      - name: Генерация жертвы (b=6, 110 подписей, ключ известен заранее)
+        run: |
+          python3 tools/hnp_selftest_gen.py --count 110 --bits 6 \
+            --out victim.jsonl --expected expected.txt
+          echo "pubkey: $(head -c 64 <(tail -n +1 expected.txt))" || true
+
+      - name: Решётка (та же, что и в бою: BKZ-20 → BKZ-60)
+        run: |
+          python3 tools/hnp_recover.py victim.jsonl \
+            --bits "6" \
+            --suffix auto \
+            --window "110" \
+            --stride "0" \
+            --block "60" \
+            --jobs 4 \
+            --out findings.jsonl --summary summary.txt
+
+      - name: Сверка с известным ключом
+        run: |
+          expected=$(tr -d '[:space:]' < expected.txt)
+          if grep -q "\"privkey\": \"$expected\"" findings.jsonl 2>/dev/null || grep -q "$expected" findings.jsonl 2>/dev/null; then
+            echo "✓ САМОТЕСТ ПРОЙДЕН: решётка восстановила ключ жертвы" >> "$GITHUB_STEP_SUMMARY"
+            echo "✓ САМОТЕСТ ПРОЙДЕН"
+          else
+            echo "✗ САМОТЕСТ ПРОВАЛЕН: ключ не найден — см. лог решётки" >> "$GITHUB_STEP_SUMMARY"
+            echo "✗ САМОТЕСТ ПРОВАЛЕН"
+            exit 1
+          fi
+
+      - name: Сводка (без ключей)
+        if: always()
+        run: |
+          if [ -f summary.txt ]; then cat summary.txt >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Находки самотеста (незашифрованные — ключ тестовый, средств нет)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-findings
+          path: |
+            findings.jsonl
+            expected.txt
+          if-no-files-found: ignore
+          retention-days: 7
