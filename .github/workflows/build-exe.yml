@@ -1,0 +1,27 @@
+name: build-exe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Установка сборщика
+        run: pip install pyinstaller pycryptodome
+
+      - name: Сборка exe
+        run: pyinstaller --onefile --windowed --name hnp_app hnp_app.py
+
+      - name: Публикация артефакта
+        uses: actions/upload-artifact@v4
+        with:
+          name: hnp_app-exe
+          path: dist/hnp_app.exe
+          retention-days: 30
