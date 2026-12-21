@@ -23,10 +23,18 @@ import urllib.request
 import urllib.error
 import zipfile
 
+import sys
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
+from pathlib import Path
 
-import hnp_recover as rec
+# hnp_recover.py лежит в tools/: работаем и из корня репозитория, и из ZIP-распаковки
+_HERE = Path(__file__).resolve().parent
+for _p in (_HERE / "tools", _HERE):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+import hnp_recover as rec  # noqa: E402
 
 P = 2**256 - 2**32 - 977
 N = rec.N

@@ -16,8 +16,11 @@ jobs:
       - name: Установка сборщика
         run: pip install pyinstaller pycryptodome
 
+      - name: Копируем hnp_recover.py рядом с hnp_app.py (нужен exe при запуске)
+        run: copy tools\hnp_recover.py .
+
       - name: Сборка exe
-        run: pyinstaller --onefile --windowed --name hnp_app hnp_app.py
+        run: pyinstaller --onefile --windowed --name hnp_app --hidden-import lattice_demo hnp_app.py
 
       - name: Публикация артефакта
         uses: actions/upload-artifact@v4
@@ -28,7 +31,7 @@ jobs:
 
       - name: Публикация в Release (сырой exe, без ZIP)
         run: |
-          gh release create exe-latest --title "hnp_app.exe" --notes "Свежая сборка hnp_app.exe" --clobber || gh release view exe-latest
+          gh release create exe-latest --title "hnp_app.exe" --notes "Свежая сборка hnp_app.exe" || echo "release exe-latest уже существует"
           gh release upload exe-latest dist/hnp_app.exe --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
