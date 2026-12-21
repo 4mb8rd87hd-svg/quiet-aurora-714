@@ -24,9 +24,8 @@ jobs:
         run: |
           python3 tools/hnp_selftest_gen.py --count 110 --bits 6 \
             --out victim.jsonl --expected expected.txt
-          echo "pubkey: $(head -c 64 <(tail -n +1 expected.txt))" || true
 
-      - name: Решётка (та же, что и в бою: BKZ-20 → BKZ-60)
+      - name: Решётка (BKZ-20 → BKZ-60, как в бою)
         run: |
           python3 tools/hnp_recover.py victim.jsonl \
             --bits "6" \
