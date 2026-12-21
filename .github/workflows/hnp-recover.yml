@@ -31,6 +31,10 @@ on:
         description: 'Размер блока BKZ'
         default: '20'
         required: false
+      deep:
+        description: 'Тяжёлая фаза BKZ-60 по ключам без находки (1 = вкл, долго)'
+        default: ''
+        required: false
       password:
         description: 'Пароль шифрования находок (AES, обязателен — артефакт публичный!)'
         default: ''
@@ -68,14 +72,16 @@ jobs:
             cp "${{ github.event.inputs.records }}" records.jsonl
           fi
 
-      - name: Восстановление (полная решётка на каждый ключ, BKZ-20 → BKZ-60, параллельно)
+      - name: Восстановление (быстрый BKZ-20; тяжёлая фаза — только с deep=1)
         run: |
+          DEEP=""
+          if [ "${{ github.event.inputs.deep }}" = "1" ]; then DEEP="--deep"; fi
           python3 tools/hnp_recover.py records.jsonl \
             --bits "6" \
             --suffix "${{ github.event.inputs.suffix }}" \
             --window "110" \
             --stride "0" \
-            --block "${{ github.event.inputs.block }}" \
+            $DEEP \
             --jobs 4 \
             --out findings.jsonl --summary summary.txt
 

@@ -288,6 +288,8 @@ def main():
     ap.add_argument("--jobs", type=int, default=1, help="параллельных процессов по ключам (Actions: 4)")
     ap.add_argument("--solver", choices=["auto", "fpylll", "fplll", "pure"], default="auto")
     ap.add_argument("--min-sigs", type=int, default=0, help="пропускать ключи с меньшим числом подписей")
+    ap.add_argument("--deep", action="store_true",
+                    help="тяжёлая фаза BKZ-{block} по ключам, где быстрый BKZ-20 не нашёл (медленно, по умолчанию выкл.)")
     ap.add_argument("--out", default="findings.jsonl", help="файл находок (содержит ключи!)")
     ap.add_argument("--summary", default="summary.txt", help="файл сводки (без ключей)")
     a = ap.parse_args()
@@ -295,8 +297,9 @@ def main():
     bits_list = [int(x) for x in str(a.bits).split(",") if x.strip()]
     if not bits_list:
         bits_list = [6]
-    # двухфазность: сначала быстрый BKZ-20 по всем гипотезам, затем сильный
-    blocks = [a.block] if a.block <= 20 else [20, a.block]
+    # быстрый путь: BKZ-20 по всем ключам (самотест: жертва b=6 находится за секунды).
+    # Тяжёлая фаза BKZ-{block} — только с --deep.
+    blocks = [20] if not a.deep else ([a.block] if a.block <= 20 else [20, a.block])
 
     win_auto = {6: 52, 7: 44, 8: 37, 9: 34, 10: 31, 11: 28, 12: 26, 13: 24, 14: 22, 16: 20}
     m_win_arg = str(a.window)
