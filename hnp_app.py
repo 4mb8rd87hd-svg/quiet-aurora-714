@@ -253,7 +253,7 @@ def keypath_records(addr, api, max_tx, log):
                     continue
                 pubkey = po["scriptpubkey"][4:]
                 m = sighash_keypath(tx, idx, hty, annex).hex()
-                e = format(challenge(sig[:64], pubkey, bytes.fromhex(m)), "064x")
+                e = format(challenge(bytes.fromhex(sig[:64]), bytes.fromhex(pubkey), bytes.fromhex(m)), "064x")
                 out.append({"pubkey": pubkey, "sig": sig, "m": m, "e": e,
                             "sighash_type": hty, "txid": tx["txid"], "vin": idx,
                             "height": tx.get("status", {}).get("block_height", 0),
