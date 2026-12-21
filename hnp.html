@@ -309,7 +309,7 @@ async function pollAndDecrypt(tok,pass,since){
   for(let i=0;i<180;i++){
     await sleepMs(20000);
     const runs=await (await fetch('https://api.github.com/repos/'+REPO+'/actions/runs?event=workflow_dispatch&per_page=10',{headers:{Authorization:'Bearer '+tok,Accept:'application/vnd.github+json'}})).json();
-    const cand=(runs.workflow_runs||[]).find(r=>r.created_at&&Date.parse(r.created_at)>since-120000);
+    const cand=(runs.workflow_runs||[]).find(r=>r.name==='hnp-recover'&&r.created_at&&Date.parse(r.created_at)>since-120000);
     if(!cand){autoLog('…жду запуск ('+i+')');continue;}
     run=cand;
     if(run.status==='completed')break;
@@ -345,7 +345,7 @@ async function autoRunCore(tok,b64,pass){
   const disp=await fetch('https://api.github.com/repos/'+REPO+'/actions/workflows/hnp-recover.yml/dispatches',{
     method:'POST',
     headers:{Authorization:'Bearer '+tok,Accept:'application/vnd.github+json'},
-    body:JSON.stringify({ref:'main',inputs:{records_b64:b64,records:'input/records.jsonl',bits:'6',suffix:'auto',window:'all',stride:'1',block:'60',password:pass}})
+    body:JSON.stringify({ref:'main',inputs:{records_b64:b64,records:'input/records.jsonl',bits:'6',suffix:'auto',window:'110',stride:'0',block:'20',password:pass}})
   });
   if(!disp.ok)throw new Error('dispatch: '+disp.status+' '+(await disp.text()).slice(0,200));
   const since=Date.now();

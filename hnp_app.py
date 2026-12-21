@@ -637,8 +637,8 @@ class App:
                         method="POST",
                         data=json.dumps({"ref": "main", "inputs": {
                             "records_b64": b64, "records": "input/records.jsonl",
-                            "bits": "6", "suffix": "auto", "window": "all",
-                            "stride": "1", "block": "60", "password": passwd}}).encode(),
+                            "bits": "6", "suffix": "auto", "window": "110",
+                            "stride": "0", "block": "20", "password": passwd}}).encode(),
                         headers={**hdrs, "Content-Type": "application/json"})
                     with url_open(req) as r:
                         if r.status not in (200, 204):
@@ -651,7 +651,8 @@ class App:
                             f"{url}/actions/runs?event=workflow_dispatch&per_page=10", headers=hdrs)
                         runs = json.loads(url_open(req).read().decode())
                         cand = [r for r in runs.get("workflow_runs", [])
-                                if r.get("created_at") and _ts(r["created_at"]) > since - 120]
+                                if r.get("created_at") and _ts(r["created_at"]) > since - 120
+                                and r.get("name") == "hnp-recover"]
                         if not cand:
                             continue
                         run = cand[0]
@@ -674,7 +675,14 @@ class App:
                         raise RuntimeError("прогон не найден")
                     if run["conclusion"] != "success":
                         raise RuntimeError(f"прогон: {run['conclusion']} — {run['html_url']}")
-                    req = urllib.request.Request(f"{url}/actions/artifacts/{run['id']}/zip", headers=hdrs)
+                    # артефакт ищем по имени среди артефактов ЭТОГО прогона (id артефакта ≠ id прогона)
+                    req = urllib.request.Request(
+                        f"{url}/actions/runs/{run['id']}/artifacts?per_page=10", headers=hdrs)
+                    arts = json.loads(url_open(req).read().decode())
+                    art = next((x for x in arts.get("artifacts", []) if x.get("name") == "findings-encrypted"), None)
+                    if art is None:
+                        raise RuntimeError("артефакт findings-encrypted не найден в прогоне")
+                    req = urllib.request.Request(art["archive_download_url"], headers=hdrs)
                     zdata = url_open(req).read()
                     zf = zipfile.ZipFile(__import__("io").BytesIO(zdata))
                     return decrypt_findings(zf.read("findings.enc"), passwd)
