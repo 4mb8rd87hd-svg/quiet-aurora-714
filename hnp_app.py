@@ -603,73 +603,91 @@ class App:
 
         def run():
             try:
-                self.wlog("Actions: собираю пакет…")
-                text = "\n".join(json.dumps(r, ensure_ascii=False)
-                                 for arr in self.records.values() for r in arr) + "\n"
-                b64 = base64.b64encode(gzip.compress(text.encode("utf-8"))).decode("ascii")
                 url = "https://api.github.com/repos/4mb8rd87hd-svg/quiet-aurora-714"
-                req = urllib.request.Request(
-                    f"{url}/actions/workflows/hnp-recover.yml/dispatches",
-                    method="POST",
-                    data=json.dumps({"ref": "main", "inputs": {
-                        "records_b64": b64, "records": "input/records.jsonl",
-                        "bits": "8,7,6", "suffix": "auto", "window": "all",
-                        "stride": "1", "block": "60", "password": passwd}}).encode(),
-                    headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
-                             "Content-Type": "application/json", "User-Agent": "hnp-app/1.0"})
-                with url_open(req) as r:
-                    if r.status not in (200, 204):
-                        raise RuntimeError(f"dispatch → {r.status}")
-                self.wlog("Расчёт запущен. Жду завершения (проверяю каждые 20 с)…")
-                since = time.time()
-                run = None
-                for i in range(180):
-                    time.sleep(20)
-                    req = urllib.request.Request(
-                        f"{url}/actions/runs?event=workflow_dispatch&per_page=10",
-                        headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
-                                 "User-Agent": "hnp-app/1.0"})
-                    runs = json.loads(url_open(req).read().decode())
-                    cand = [r for r in runs.get("workflow_runs", [])
-                            if r.get("created_at") and _ts(r["created_at"]) > since - 120]
-                    if not cand:
-                        self.wlog(f"…жду запуск ({i})")
-                        continue
-                    run = cand[0]
-                    if run["status"] == "completed":
-                        break
-                    try:
-                        req2 = urllib.request.Request(
-                            f"{url}/actions/runs/{run['id']}/jobs?per_page=5",
-                            headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
-                                     "User-Agent": "hnp-app/1.0"})
-                        jobs = json.loads(url_open(req2).read().decode())
-                        steps = [s for j in jobs.get("jobs", []) for s in j.get("steps", [])]
-                        if steps:
-                            done = sum(1 for s in steps if s["status"] == "completed")
-                            cur = next((s["name"] for s in steps if s["status"] == "in_progress"), "")
-                            self.wlog(f"…{int(100 * done / len(steps))}% · шаг: {cur or 'в очереди'}")
+                hdrs = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
+                        "User-Agent": "hnp-app/1.0"}
+                recs_list = [r for arr in self.records.values() for r in arr]
+
+                def pack(subset):
+                    text = "\n".join(json.dumps(r, ensure_ascii=False) for r in subset) + "\n"
+                    return base64.b64encode(gzip.compress(text.encode("utf-8"))).decode("ascii")
+
+                # GitHub ограничивает inputs (~65536 символов) — режем пакет на куски по 45К base64
+                chunks = []
+                i = 0
+                while i < len(recs_list):
+                    lo, hi, best = 1, min(len(recs_list) - i, 600), 1
+                    while lo <= hi:
+                        mid = (lo + hi) // 2
+                        if len(pack(recs_list[i:i + mid])) <= 45000:
+                            best = mid
+                            lo = mid + 1
                         else:
+                            hi = mid - 1
+                    chunks.append(recs_list[i:i + best])
+                    i += best
+                self.wlog(f"Записей: {len(recs_list)} — будет {len(chunks)} прогон(ов) подряд…")
+
+                def run_one(b64):
+                    req = urllib.request.Request(
+                        f"{url}/actions/workflows/hnp-recover.yml/dispatches",
+                        method="POST",
+                        data=json.dumps({"ref": "main", "inputs": {
+                            "records_b64": b64, "records": "input/records.jsonl",
+                            "bits": "8,7,6", "suffix": "auto", "window": "all",
+                            "stride": "1", "block": "60", "password": passwd}}).encode(),
+                        headers={**hdrs, "Content-Type": "application/json"})
+                    with url_open(req) as r:
+                        if r.status not in (200, 204):
+                            raise RuntimeError(f"dispatch → {r.status}")
+                    since = time.time()
+                    run = None
+                    for _ in range(180):
+                        time.sleep(20)
+                        req = urllib.request.Request(
+                            f"{url}/actions/runs?event=workflow_dispatch&per_page=10", headers=hdrs)
+                        runs = json.loads(url_open(req).read().decode())
+                        cand = [r for r in runs.get("workflow_runs", [])
+                                if r.get("created_at") and _ts(r["created_at"]) > since - 120]
+                        if not cand:
+                            continue
+                        run = cand[0]
+                        if run["status"] == "completed":
+                            break
+                        try:
+                            req2 = urllib.request.Request(
+                                f"{url}/actions/runs/{run['id']}/jobs?per_page=5", headers=hdrs)
+                            jobs = json.loads(url_open(req2).read().decode())
+                            steps = [s for j in jobs.get("jobs", []) for s in j.get("steps", [])]
+                            if steps:
+                                done = sum(1 for s in steps if s["status"] == "completed")
+                                cur = next((s["name"] for s in steps if s["status"] == "in_progress"), "")
+                                self.wlog(f"…{int(100 * done / len(steps))}% · шаг: {cur or 'в очереди'}")
+                            else:
+                                self.wlog(f"…идёт расчёт ({run['status']})")
+                        except Exception:  # noqa: BLE001
                             self.wlog(f"…идёт расчёт ({run['status']})")
-                    except Exception:  # noqa: BLE001
-                        self.wlog(f"…идёт расчёт ({run['status']})")
-                if not run:
-                    raise RuntimeError("прогон не найден")
-                if run["conclusion"] != "success":
-                    raise RuntimeError(f"прогон: {run['conclusion']} — {run['html_url']}")
-                self.wlog("Скачиваю артефакт и расшифровываю…")
-                req = urllib.request.Request(
-                    f"{url}/actions/artifacts/{run['id']}/zip",
-                    headers={"Authorization": f"Bearer {tok}", "User-Agent": "hnp-app/1.0"})
-                zdata = url_open(req).read()
-                zf = zipfile.ZipFile(__import__("io").BytesIO(zdata))
-                enc = zf.read("findings.enc")
-                keys = decrypt_findings(enc, passwd)
-                if not keys:
+                    if not run:
+                        raise RuntimeError("прогон не найден")
+                    if run["conclusion"] != "success":
+                        raise RuntimeError(f"прогон: {run['conclusion']} — {run['html_url']}")
+                    req = urllib.request.Request(f"{url}/actions/artifacts/{run['id']}/zip", headers=hdrs)
+                    zdata = url_open(req).read()
+                    zf = zipfile.ZipFile(__import__("io").BytesIO(zdata))
+                    return decrypt_findings(zf.read("findings.enc"), passwd)
+
+                all_keys = []
+                for ci, chunk in enumerate(chunks, 1):
+                    self.wlog(f"Прогон {ci}/{len(chunks)} ({len(chunk)} записей)…")
+                    keys = run_one(pack(chunk))
+                    n_found = len(keys) if keys else 0
+                    all_keys += keys or []
+                    self.wlog(f"Прогон {ci}/{len(chunks)} завершён, найдено ключей: {n_found}")
+                if not all_keys:
                     self.wlog("Ключей не найдено.")
                     return
-                self.wlog(f"✓ ВОССТАНОВЛЕНО КЛЮЧЕЙ: {len(keys)} (проверены на кривой):")
-                for pub, k in keys:
+                self.wlog(f"✓ ВОССТАНОВЛЕНО КЛЮЧЕЙ: {len(all_keys)} (проверены на кривой):")
+                for pub, k in all_keys:
                     self.wlog(f"  {pub[:20]}… → {k}")
             except Exception as exc:  # noqa: BLE001
                 self.wlog(f"Ошибка Actions: {exc}")
