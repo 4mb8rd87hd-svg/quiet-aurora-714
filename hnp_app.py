@@ -22,6 +22,8 @@ import time
 import urllib.request
 import urllib.error
 import zipfile
+import re
+import ssl
 
 import sys
 import tkinter as tk
@@ -44,6 +46,20 @@ PAGE = 25
 MAX_TX_PER_ADDR = 200
 HNP_FS = 1 << 512
 
+# SSL: если стоит certifi — берём его корневые сертификаты (обход CERTIFICATE_VERIFY_FAILED
+# на сборках Python без системного хранилища сертификатов)
+try:
+    import certifi
+    _SSL_CTX = ssl.create_default_context(cafile=certifi.where())
+except ImportError:
+    _SSL_CTX = None
+
+
+def url_open(req, timeout=60):
+    if _SSL_CTX is not None:
+        return urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX)
+    return urllib.request.urlopen(req, timeout=timeout)
+
 
 # ------------------------------------------------------------------ сеть --
 def http_json(url, retries=4):
@@ -51,7 +67,7 @@ def http_json(url, retries=4):
     for i in range(retries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "hnp-app/1.0"})
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with url_open(req) as r:
                 return json.loads(r.read().decode("utf-8"))
         except Exception as exc:  # noqa: BLE001
             last = exc
@@ -384,6 +400,7 @@ class App:
         mid = ttk.Frame(self.tk); mid.pack(fill="x", padx=8, pady=4)
         ttk.Button(mid, text="Выделить все", command=lambda: self.tree.selection_set(self.tree.get_children())).pack(side="left")
         ttk.Button(mid, text="Копировать адреса", command=self.copy_addrs).pack(side="left", padx=4)
+        ttk.Button(mid, text="Свой список адресов", command=self.paste_addrs).pack(side="left")
         ttk.Button(mid, text="Собрать sig/m/e для выбранных", command=self.collect).pack(side="left")
         ttk.Button(mid, text="Сохранить JSONL", command=self.save_jsonl).pack(side="left", padx=4)
         ttk.Button(mid, text="Загрузить JSONL", command=self.load_jsonl).pack(side="left")
@@ -470,6 +487,53 @@ class App:
         self.tk.clipboard_append("\n".join(sel))
         self.wlog(f"Скопировано адресов: {len(sel)}")
 
+    # --- свой список адресов ---
+    def paste_addrs(self):
+        win = tk.Toplevel(self.tk)
+        win.title("Свой список адресов")
+        ttk.Label(win, text="По одному адресу в строке (bc1p…):").pack(anchor="w", padx=8, pady=4)
+        txt = tk.Text(win, width=86, height=14)
+        txt.pack(padx=8, pady=4)
+
+        def ok():
+            api = self.api_base()
+            addrs = [l.strip() for l in txt.get("1.0", "end").splitlines()
+                     if re.fullmatch(r"bc1p[02-9ac-hj-np-z]{58}", l.strip())]
+            if not addrs:
+                messagebox.showerror("Ошибка", "Ни одного корректного bc1p-адреса", parent=win)
+                return
+            win.destroy()
+            self.wlog(f"Свой список: проверяю {len(addrs)} адрес(ов) через {api}…")
+
+            def run():
+                rows = []
+                for i, a in enumerate(addrs, 1):
+                    try:
+                        st = http_json(f"{api}/address/{a}")
+                        c, mp = st.get("chain_stats", {}), st.get("mempool_stats", {})
+                        bal = (c.get("funded_txo_sum", 0) - c.get("spent_txo_sum", 0)) + \
+                              (mp.get("funded_txo_sum", 0) - mp.get("spent_txo_sum", 0))
+                        spent = c.get("spent_txo_count", 0) + mp.get("spent_txo_count", 0)
+                        rows.append((a, bal, spent))
+                        self.wlog(f"  [{i}/{len(addrs)}] {a[:20]}…  {bal/1e8:.8f} BTC, потрачено выходов {spent}")
+                    except Exception as exc:  # noqa: BLE001
+                        self.wlog(f"  [{i}/{len(addrs)}] {a[:20]}…  ошибка: {exc}")
+                    time.sleep(0.15)
+
+                def fill():
+                    have = {self.tree.item(i)["values"][0] for i in self.tree.get_children()}
+                    new = 0
+                    for a, bal, spent in rows:
+                        if a not in have:
+                            self.tree.insert("", "end", values=(a, f"{bal/1e8:.8f}", spent))
+                            have.add(a)
+                            new += 1
+                    self.wlog(f"Свой список: добавлено {new} строк. Отметь нужные → «Собрать sig/m/e» или жми СТАРТ после сбора.")
+                self.tk.after(0, fill)
+            self.worker(run)
+
+        ttk.Button(win, text="Проверить и добавить", command=ok).pack(pady=6)
+
     def collect(self):
         api = self.api_base()
         sel = [self.tree.item(i)["values"][0] for i in self.tree.selection()]
@@ -553,7 +617,7 @@ class App:
                         "stride": "1", "block": "60", "password": passwd}}).encode(),
                     headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
                              "Content-Type": "application/json", "User-Agent": "hnp-app/1.0"})
-                with urllib.request.urlopen(req) as r:
+                with url_open(req) as r:
                     if r.status not in (200, 204):
                         raise RuntimeError(f"dispatch → {r.status}")
                 self.wlog("Расчёт запущен. Жду завершения (проверяю каждые 20 с)…")
@@ -565,7 +629,7 @@ class App:
                         f"{url}/actions/runs?event=workflow_dispatch&per_page=10",
                         headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
                                  "User-Agent": "hnp-app/1.0"})
-                    runs = json.loads(urllib.request.urlopen(req).read().decode())
+                    runs = json.loads(url_open(req).read().decode())
                     cand = [r for r in runs.get("workflow_runs", [])
                             if r.get("created_at") and _ts(r["created_at"]) > since - 120]
                     if not cand:
@@ -579,7 +643,7 @@ class App:
                             f"{url}/actions/runs/{run['id']}/jobs?per_page=5",
                             headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
                                      "User-Agent": "hnp-app/1.0"})
-                        jobs = json.loads(urllib.request.urlopen(req2).read().decode())
+                        jobs = json.loads(url_open(req2).read().decode())
                         steps = [s for j in jobs.get("jobs", []) for s in j.get("steps", [])]
                         if steps:
                             done = sum(1 for s in steps if s["status"] == "completed")
@@ -597,7 +661,7 @@ class App:
                 req = urllib.request.Request(
                     f"{url}/actions/artifacts/{run['id']}/zip",
                     headers={"Authorization": f"Bearer {tok}", "User-Agent": "hnp-app/1.0"})
-                zdata = urllib.request.urlopen(req).read()
+                zdata = url_open(req).read()
                 zf = zipfile.ZipFile(__import__("io").BytesIO(zdata))
                 enc = zf.read("findings.enc")
                 keys = decrypt_findings(enc, passwd)
