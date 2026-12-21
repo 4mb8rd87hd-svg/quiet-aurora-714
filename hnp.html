@@ -38,16 +38,11 @@
   <input id="bApi" value="https://green-dust-4cb4.gm52np4r9j.workers.dev/btc/api" spellcheck="false">
   <label>Список bc1p-адресов (по одному в строке, до 1000)</label>
   <textarea id="bAddrs" style="min-height:120px" placeholder="bc1p…&#10;bc1p…"></textarea>
-  <div class="row">
-    <div><label>Порог потраченных выходов</label><input id="bThr" value="55" inputmode="numeric"></div>
-    <div><label>Макс. tx на адрес</label><input id="bMax" value="200" inputmode="numeric"></div>
-    <div><label>Потоки</label><input id="bConc" value="4" inputmode="numeric"></div>
-  </div>
   <button id="b_scan" class="alt" onclick="batchScan()">Сканировать список</button>
   <button id="b_go" style="display:none" onclick="batchRun()">Собрать пакет и запустить расчёт</button>
   <div id="bStatus" style="font-size:13px;color:#8fa3bd;margin-top:8px;white-space:pre-wrap"></div>
   <div id="bOut"></div>
-  <div class="note">Скан фильтрует по числу потраченных выходов (каждый — одна подпись), затем собирает sig/m/e по выжившим и запускает один расчёт сразу по всем ключам. Порог 55 — оценка Galaxy Research для этого бага.</div>
+  <div class="note">Собирает от 66 до ~110 подписей на адрес (приоритет — максимум, минимум 66). Баланс не важен: решётке нужна только история подписей.</div>
 </div>
 
 <div class="card">
@@ -378,9 +373,10 @@ function bPool(list,worker,conc,onProg){
 }
 async function batchScan(){
   const api=el('bApi').value.trim().replace(/\/+$/,'');
-  const thr=Math.max(1,parseInt(el('bThr').value,10)||55);
-  const maxTx=Math.max(25,parseInt(el('bMax').value,10)||200);
-  const conc=Math.max(1,Math.min(10,parseInt(el('bConc').value,10)||4));
+  const thr=66;               // минимум подписей решётки
+  const target=110;           // приоритет: столько собираем с адреса
+  const maxTx=130;            // буфер страниц, чтобы точно набрать ≥110
+  const conc=4;               // потоки скана
   const list=[];
   const seenB=new Set();
   el('bAddrs').value.split(/[^0-9a-z]+/i).forEach(tok=>{
@@ -445,9 +441,9 @@ async function batchScan(){
     }catch(e){x.recs=[];x.sigs=0;x.error=String(e);}
     bStatus('Этап 2/2 — сбор sig/m/e: '+passed.filter(p=>p.recs).length+'/'+passed.length+' адресов, записей: '+recsTotal);
   },conc,null,null);
-  BATCH={recs:[].concat(...passed.filter(p=>p.recs&&p.recs.length).map(p=>p.recs))};
+  BATCH={recs:[].concat(...passed.filter(p=>p.recs&&p.recs.length>=66).map(p=>p.recs.slice(0,110)))};
   el('bOut').innerHTML=passed.map((x,i)=>{
-    const on=x.sigs>=52;
+    const on=x.sigs>=66;
     return `<div class="addr ${on?'high':'low'}" style="margin-bottom:6px">
       <div style="display:flex;align-items:center;gap:8px">
         <input type="checkbox" id="bchk_${i}" ${on?'checked':''} style="width:auto">
@@ -455,13 +451,13 @@ async function batchScan(){
           <div class="a">${x.a}</div>
           <div class="row"><span>Баланс:</span><span class="count">${(x.balance/1e8).toFixed(8)} BTC</span></div>
           <div class="row"><span>Потрачено выходов:</span><span class="count">${x.spent}</span></div>
-          <div class="row"><span>Собрано записей:</span><span class="count">${x.sigs||0}</span></div>
+          <div class="row"><span>Собрано записей:</span><span class="count">${x.sigs||0}${x.sigs>=66?' ✓':''}</span></div>
         </div>
       </div>
     </div>`;
   }).join('');
   window.__batchList=passed;
-  bStatus('Готово: '+passed.length+' адресов, '+BATCH.recs.length+' записей. Отметь нужные и запускай.');
+  bStatus('Готово: '+passed.length+' адресов, '+BATCH.recs.length+' записей (по ≤110 с адреса). Отметь нужные и запускай.');
   el('b_go').style.display='block';
 }
 async function batchRun(){
