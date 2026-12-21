@@ -44,6 +44,7 @@ G = rec.G
 DEFAULT_API = "https://green-dust-4cb4.gm52np4r9j.workers.dev/btc/api"  # Cloudflare Worker: быстрее mempool.space без 429
 PAGE = 25
 MAX_TX_PER_ADDR = 200
+MAX_RECORDS_PER_ADDR = 110  # 66..110, приоритет 110: больше записей на адрес не собираем
 HNP_FS = 1 << 512
 
 # SSL: если стоит certifi — берём его корневые сертификаты (обход CERTIFICATE_VERIFY_FAILED
@@ -234,13 +235,13 @@ def selftest_sighash():
 
 
 # ------------------------------------------------------------ сбор записей --
-def keypath_records(addr, api, max_tx, log):
-    """История адреса → записи {pubkey,sig,m,e,...} по key-path тратам."""
+def keypath_records(addr, api, max_tx, log, max_records=MAX_RECORDS_PER_ADDR):
+    """История адреса → записи {pubkey,sig,m,e,...} по key-path тратам (≤ max_records на адрес)."""
     out = []
     seen = set()
     page = http_json(f"{api}/address/{addr}/txs/chain")
     count = 0
-    while page and count < max_tx:
+    while page and count < max_tx and len(out) < max_records:
         last_conf = None
         confirmed_here = 0
         for tx in page:
@@ -274,11 +275,13 @@ def keypath_records(addr, api, max_tx, log):
                             "sighash_type": hty, "txid": tx["txid"], "vin": idx,
                             "height": tx.get("status", {}).get("block_height", 0),
                             "annex": bool(annex)})
-        if count >= max_tx or not last_conf or confirmed_here < PAGE:
+                if len(out) >= max_records:
+                    return out[:max_records]
+        if len(out) >= max_records or count >= max_tx or not last_conf or confirmed_here < PAGE:
             break
         time.sleep(0.25)
         page = http_json(f"{api}/address/{addr}/txs/chain/{last_conf}")
-    return out
+    return out[:max_records]
 
 
 def scan_block(api, bh, log, min_bal, min_spend):
@@ -606,7 +609,7 @@ class App:
                 url = "https://api.github.com/repos/4mb8rd87hd-svg/quiet-aurora-714"
                 hdrs = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
                         "User-Agent": "hnp-app/1.0"}
-                recs_list = [r for arr in self.records.values() for r in arr]
+                recs_list = [r for arr in self.records.values() for r in arr[:MAX_RECORDS_PER_ADDR]]
 
                 def pack(subset):
                     text = "\n".join(json.dumps(r, ensure_ascii=False) for r in subset) + "\n"
@@ -702,7 +705,7 @@ class App:
             return
         solver = "fpylll" if self.has_fpylll() else "pure"
         min_kp = self.min_kp()
-        groups = {p: a for p, a in self.records.items() if len(a) >= min_kp}
+        groups = {p: a[:MAX_RECORDS_PER_ADDR] for p, a in self.records.items() if len(a) >= min_kp}
         skipped = len(self.records) - len(groups)
         if skipped:
             self.wlog(f"Отсеяно ключей с < {min_kp} записей: {skipped}")
