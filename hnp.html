@@ -67,7 +67,7 @@
   <label>GitHub-токен (один раз; сохраняется только в этом браузере)</label>
   <input id="gh_tok" type="password" placeholder="ghp_… или github_pat_…">
   <label>Пароль находок (придумай любой — им расшифруется результат)</label>
-  <input id="autoPass" type="password">
+  <input id="autoPass" type="password" value="12345">
   <button id="b_auto2" class="ok" onclick="autoRun()">Получить ключ</button>
   <pre id="autoLog" style="display:none"></pre>
   <div class="note">Токен нужен, чтобы страница могла запустить расчёт на серверах GitHub: создай на github.com → Settings → Developer settings → Fine-grained tokens → токен только для репозитория quiet-aurora-714 с правом Actions: Read and write. Без токена запустить расчёт нельзя — GitHub требует вход.</div>
@@ -78,7 +78,7 @@
   <label>findings.enc (артефакт)</label>
   <input id="encFile" type="file" accept=".enc">
   <label>Пароль</label>
-  <input id="encPass" type="password">
+  <input id="encPass" type="password" value="12345">
   <button id="b_dec" class="ok" onclick="decryptRun()">Расшифровать находки</button>
   <div class="key" id="decOut" style="display:none"></div>
 </div>

@@ -366,7 +366,7 @@ class App:
         self.min_bal = tk.StringVar(value="0.01")
         self.min_spend = tk.StringVar(value="66")
         self.gh_tok = tk.StringVar()
-        self.gh_pass = tk.StringVar()
+        self.gh_pass = tk.StringVar(value="12345")
         self.jsonl = tk.StringVar(value="")
         self.block_list = [20, 60]
 
