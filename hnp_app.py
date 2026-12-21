@@ -634,7 +634,7 @@ class App:
                         method="POST",
                         data=json.dumps({"ref": "main", "inputs": {
                             "records_b64": b64, "records": "input/records.jsonl",
-                            "bits": "8,7,6", "suffix": "auto", "window": "all",
+                            "bits": "6", "suffix": "auto", "window": "all",
                             "stride": "1", "block": "60", "password": passwd}}).encode(),
                         headers={**hdrs, "Content-Type": "application/json"})
                     with url_open(req) as r:

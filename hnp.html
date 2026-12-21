@@ -345,7 +345,7 @@ async function autoRunCore(tok,b64,pass){
   const disp=await fetch('https://api.github.com/repos/'+REPO+'/actions/workflows/hnp-recover.yml/dispatches',{
     method:'POST',
     headers:{Authorization:'Bearer '+tok,Accept:'application/vnd.github+json'},
-    body:JSON.stringify({ref:'main',inputs:{records_b64:b64,records:'input/records.jsonl',bits:'8,7,6',suffix:'auto',window:'all',stride:'1',block:'60',password:pass}})
+    body:JSON.stringify({ref:'main',inputs:{records_b64:b64,records:'input/records.jsonl',bits:'6',suffix:'auto',window:'all',stride:'1',block:'60',password:pass}})
   });
   if(!disp.ok)throw new Error('dispatch: '+disp.status+' '+(await disp.text()).slice(0,200));
   const since=Date.now();
