@@ -339,7 +339,7 @@ class App:
         self.tk = tk.Tk()
         self.tk.title("HNP — Taproot recovery")
         self.tk.geometry("980x720")
-        self.records = {}      # pubkey -> rec dict
+        self.records = {}      # pubkey -> [rec dicts]
         self.by_addr = {}      # addr -> [recs]
         self.q = queue.Queue()
         self.api = tk.StringVar(value=DEFAULT_API)
@@ -428,6 +428,12 @@ class App:
     def api_base(self):
         return self.api.get().strip().rstrip("/")
 
+    def min_kp(self):
+        try:
+            return int(self.min_spend.get())
+        except (ValueError, TypeError):
+            return 0
+
     # --- скан блока ---
     def scan_block(self):
         api, bh = self.api_base(), self.bh.get().strip()
@@ -472,17 +478,24 @@ class App:
             return
 
         def run():
+            min_kp = self.min_kp()
+            kept = 0
             for n, addr in enumerate(sel, 1):
                 self.wlog(f"[{n}/{len(sel)}] собираю {addr[:20]}…")
                 try:
                     recs = keypath_records(addr, api, MAX_TX_PER_ADDR, self.wlog)
                     self.by_addr[addr] = recs
+                    if len(recs) < min_kp:
+                        self.wlog(f"  key-path записей: {len(recs)} < {min_kp} — отсеян, в решётку не идёт")
+                        continue
                     for r in recs:
-                        self.records[r["pubkey"]] = r
-                    self.wlog(f"  записей: {len(recs)}")
+                        self.records.setdefault(r["pubkey"], []).append(r)
+                    kept += 1
+                    self.wlog(f"  записей: {len(recs)} — идёт в решётку")
                 except Exception as exc:  # noqa: BLE001
                     self.wlog(f"  ошибка: {exc}")
-            self.wlog(f"Сбор завершён. Всего записей: {len(self.records)}")
+            total = sum(len(v) for v in self.records.values())
+            self.wlog(f"Сбор завершён. В решётке: {kept} ключ(ей), {total} записей.")
             if self.records:
                 self.wlog("Дальше: жми зелёный СТАРТ — отправит записи в Actions и покажет % расчёта")
         self.worker(run)
@@ -493,9 +506,11 @@ class App:
         if not path:
             return
         with open(path, "w", encoding="utf-8") as f:
-            for r in self.records.values():
-                f.write(json.dumps(r, ensure_ascii=False) + "\n")
-        self.wlog(f"Сохранено {len(self.records)} записей → {path} (НЕ публиковать)")
+            for arr in self.records.values():
+                for r in arr:
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        total = sum(len(v) for v in self.records.values())
+        self.wlog(f"Сохранено {total} записей ({len(self.records)} ключей) → {path} (НЕ публиковать)")
 
     def load_jsonl(self):
         path = filedialog.askopenfilename()
@@ -503,8 +518,9 @@ class App:
             return
         recs = rec.load_records(path)
         for r in recs:
-            self.records[r["pubkey"]] = r
-        self.wlog(f"Загружено {len(recs)} записей из {path}")
+            self.records.setdefault(r["pubkey"], []).append(r)
+        total = sum(len(v) for v in self.records.values())
+        self.wlog(f"Загружено {total} записей ({len(self.records)} ключей) из {path}")
 
     # --- решётка через Actions (BKZ-60) — для тяжёлых случаев ---
     def gh_recover(self):
@@ -524,7 +540,8 @@ class App:
         def run():
             try:
                 self.wlog("Actions: собираю пакет…")
-                text = "\n".join(json.dumps(r, ensure_ascii=False) for r in self.records.values()) + "\n"
+                text = "\n".join(json.dumps(r, ensure_ascii=False)
+                                 for arr in self.records.values() for r in arr) + "\n"
                 b64 = base64.b64encode(gzip.compress(text.encode("utf-8"))).decode("ascii")
                 url = "https://api.github.com/repos/4mb8rd87hd-svg/quiet-aurora-714"
                 req = urllib.request.Request(
@@ -602,9 +619,11 @@ class App:
             messagebox.showerror("Ошибка", "Нет записей — сначала собери или загрузи JSONL")
             return
         solver = "fpylll" if self.has_fpylll() else "pure"
-        groups = {}
-        for r in self.records.values():
-            groups.setdefault(r["pubkey"], []).append(r)
+        min_kp = self.min_kp()
+        groups = {p: a for p, a in self.records.items() if len(a) >= min_kp}
+        skipped = len(self.records) - len(groups)
+        if skipped:
+            self.wlog(f"Отсеяно ключей с < {min_kp} записей: {skipped}")
         self.wlog(f"Решётка: {len(groups)} ключ(ей), solver={solver}, блоки BKZ {self.block_list}")
 
         def run():
