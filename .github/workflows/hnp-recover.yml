@@ -68,7 +68,7 @@ jobs:
             cp "${{ github.event.inputs.records }}" records.jsonl
           fi
 
-      - name: Восстановление — свип окон (b=8,7,6, все смещения)
+      - name: Восстановление (полная решётка на каждый ключ, BKZ-20 → BKZ-60, параллельно)
         run: |
           python3 tools/hnp_recover.py records.jsonl \
             --bits "${{ github.event.inputs.bits }}" \
@@ -76,18 +76,8 @@ jobs:
             --window "${{ github.event.inputs.window }}" \
             --stride "${{ github.event.inputs.stride }}" \
             --block "${{ github.event.inputs.block }}" \
+            --jobs 4 \
             --out findings.jsonl --summary summary.txt
-
-      - name: Полная решётка (ВСЕ подписи, BKZ-60) — если свип не дал ключа
-        if: always()
-        run: |
-          if [ ! -s findings.jsonl ]; then
-            for bb in 6 7 8; do
-              python3 tools/hnp_recover.py records.jsonl \
-                --bits "$bb" --suffix auto --window all --stride 1 --block 60 \
-                --out findings.jsonl --summary summary.txt || true
-            done
-          fi
 
       - name: Сводка (без ключей)
         if: always()

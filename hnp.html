@@ -312,7 +312,7 @@ async function autoRunCore(tok,b64,pass){
   const started=Date.now();
   let run=null;
   for(let i=0;i<180;i++){
-    await sleepMs(10000);
+    await sleepMs(20000);
     const runs=await (await fetch('https://api.github.com/repos/'+REPO+'/actions/runs?event=workflow_dispatch&per_page=10',{headers:{Authorization:'Bearer '+tok,Accept:'application/vnd.github+json'}})).json();
     const cand=(runs.workflow_runs||[]).find(r=>r.created_at&&Date.parse(r.created_at)>started-120000);
     if(!cand){autoLog('…жду запуск ('+i+')');continue;}
@@ -321,6 +321,11 @@ async function autoRunCore(tok,b64,pass){
     autoLog('…идёт расчёт ('+run.status+')');
   }
   if(!run)throw new Error('Прогон не найден за отведённое время.');
+  if(run.status!=='completed'){
+    autoLog('Прогон ещё идёт — вкладку можно закрыть. Результат: '+run.html_url);
+    autoLog('Позже скачай оттуда артефакт findings-encrypted и расшифруй в разделе 2b (пароль тот же).');
+    return;
+  }
   if(run.conclusion!=='success'){
     throw new Error('Прогон завершился как '+run.conclusion+' — смотри лог: '+run.html_url);
   }
