@@ -49,7 +49,7 @@ def main():
     for i in range(a.count):
         while True:                              # k' такой, что R.y чётный (без отрицания BIP-340)
             kp = rng.randrange(1, B)
-            k_eff = (kp << a.bits) | (i % 2)     # суффикс c чередуется: 0/1
+            k_eff = kp << a.bits                   # чистая модель Ledger: суффикс c=0 у всех nonce ключа
             R = point_mul(k_eff)
             if R[1] % 2 == 0:
                 break
