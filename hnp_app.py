@@ -366,7 +366,10 @@ class App:
         ttk.Entry(top, textvariable=self.gh_pass, width=20, show="*").grid(row=3, column=2, sticky="w")
         ttk.Button(top, text="Сканировать блок", command=self.scan_block).grid(row=4, column=0, pady=4)
         ttk.Button(top, text="Самотест BIP-341", command=self.selftest).grid(row=4, column=1, sticky="w", padx=8)
-        ttk.Button(top, text="Ключи через Actions (BKZ-60)", command=self.gh_recover).grid(row=4, column=2, sticky="e")
+        self.gh_btn = tk.Button(top, text="СТАРТ → ключи через Actions (BKZ-60)", command=self.gh_recover,
+                                bg="#2ea043", fg="white", activebackground="#3fb950", activeforeground="white",
+                                font=("TkDefaultFont", 10, "bold"), cursor="hand2")
+        self.gh_btn.grid(row=4, column=2, sticky="e")
         top.columnconfigure(1, weight=1)
 
         self.tree = ttk.Treeview(self.tk, columns=("addr", "bal", "spent"), show="headings", height=10)
@@ -413,6 +416,8 @@ class App:
                 if kind == "log":
                     self.log.insert("end", data + "\n")
                     self.log.see("end")
+                elif kind == "btn":
+                    self.gh_btn.config(state="normal" if data else "disabled")
         except queue.Empty:
             pass
         self.tk.after(120, self.pump)
@@ -478,6 +483,8 @@ class App:
                 except Exception as exc:  # noqa: BLE001
                     self.wlog(f"  ошибка: {exc}")
             self.wlog(f"Сбор завершён. Всего записей: {len(self.records)}")
+            if self.records:
+                self.wlog("Дальше: жми зелёный СТАРТ — отправит записи в Actions и покажет % расчёта")
         self.worker(run)
 
     # --- JSONL ---
@@ -512,6 +519,7 @@ class App:
         if not passwd:
             messagebox.showerror("Ошибка", "Придумай пароль находок — им зашифруется результат")
             return
+        self.gh_btn.config(state="disabled")
 
         def run():
             try:
@@ -549,7 +557,21 @@ class App:
                     run = cand[0]
                     if run["status"] == "completed":
                         break
-                    self.wlog(f"…идёт расчёт ({run['status']})")
+                    try:
+                        req2 = urllib.request.Request(
+                            f"{url}/actions/runs/{run['id']}/jobs?per_page=5",
+                            headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
+                                     "User-Agent": "hnp-app/1.0"})
+                        jobs = json.loads(urllib.request.urlopen(req2).read().decode())
+                        steps = [s for j in jobs.get("jobs", []) for s in j.get("steps", [])]
+                        if steps:
+                            done = sum(1 for s in steps if s["status"] == "completed")
+                            cur = next((s["name"] for s in steps if s["status"] == "in_progress"), "")
+                            self.wlog(f"…{int(100 * done / len(steps))}% · шаг: {cur or 'в очереди'}")
+                        else:
+                            self.wlog(f"…идёт расчёт ({run['status']})")
+                    except Exception:  # noqa: BLE001
+                        self.wlog(f"…идёт расчёт ({run['status']})")
                 if not run:
                     raise RuntimeError("прогон не найден")
                 if run["conclusion"] != "success":
@@ -570,6 +592,8 @@ class App:
                     self.wlog(f"  {pub[:20]}… → {k}")
             except Exception as exc:  # noqa: BLE001
                 self.wlog(f"Ошибка Actions: {exc}")
+            finally:
+                self.q.put(("btn", True))
         self.worker(run)
 
     # --- решётка ---
