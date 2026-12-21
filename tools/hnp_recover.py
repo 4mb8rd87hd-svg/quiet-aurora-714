@@ -325,7 +325,7 @@ def main():
     # ключи: самые «подписанные» — первыми (выше шанс и ценность находки)
     jobs_list = []
     for pub, arr in groups.items():
-        m = len(arr) if m_win is None else m_win
+        m = len(arr) if m_win is None else min(m_win, len(arr))
         if len(arr) < m or (m_win is None and len(arr) < 10) or (a.min_sigs and len(arr) < a.min_sigs):
             log(f"[ ] {pub[:16]}…: {len(arr)} подписей < окна {m} — пропуск")
             continue

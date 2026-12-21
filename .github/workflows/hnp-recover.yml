@@ -73,8 +73,8 @@ jobs:
           python3 tools/hnp_recover.py records.jsonl \
             --bits "6" \
             --suffix "${{ github.event.inputs.suffix }}" \
-            --window "${{ github.event.inputs.window }}" \
-            --stride "${{ github.event.inputs.stride }}" \
+            --window "110" \
+            --stride "0" \
             --block "${{ github.event.inputs.block }}" \
             --jobs 4 \
             --out findings.jsonl --summary summary.txt
