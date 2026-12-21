@@ -375,8 +375,12 @@ class App:
         self.tree.column("addr", width=560); self.tree.column("bal", width=120, anchor="e")
         self.tree.column("spent", width=140, anchor="e")
         self.tree.pack(fill="x", padx=8)
+        self.tree.bind("<Control-a>", lambda _e: (self.tree.selection_set(self.tree.get_children()), "break")[1])
+        self.tree.bind("<Control-A>", lambda _e: (self.tree.selection_set(self.tree.get_children()), "break")[1])
 
         mid = ttk.Frame(self.tk); mid.pack(fill="x", padx=8, pady=4)
+        ttk.Button(mid, text="Выделить все", command=lambda: self.tree.selection_set(self.tree.get_children())).pack(side="left")
+        ttk.Button(mid, text="Копировать адреса", command=self.copy_addrs).pack(side="left", padx=4)
         ttk.Button(mid, text="Собрать sig/m/e для выбранных", command=self.collect).pack(side="left")
         ttk.Button(mid, text="Сохранить JSONL", command=self.save_jsonl).pack(side="left", padx=4)
         ttk.Button(mid, text="Загрузить JSONL", command=self.load_jsonl).pack(side="left")
@@ -447,6 +451,14 @@ class App:
         self.worker(run)
 
     # --- сбор sig/m/e ---
+    def copy_addrs(self):
+        sel = [self.tree.item(i)["values"][0] for i in self.tree.selection()]
+        if not sel:
+            sel = [self.tree.item(i)["values"][0] for i in self.tree.get_children()]
+        self.tk.clipboard_clear()
+        self.tk.clipboard_append("\n".join(sel))
+        self.wlog(f"Скопировано адресов: {len(sel)}")
+
     def collect(self):
         api = self.api_base()
         sel = [self.tree.item(i)["values"][0] for i in self.tree.selection()]
