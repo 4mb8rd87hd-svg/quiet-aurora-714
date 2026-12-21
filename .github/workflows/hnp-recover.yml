@@ -71,7 +71,7 @@ jobs:
       - name: Восстановление (полная решётка на каждый ключ, BKZ-20 → BKZ-60, параллельно)
         run: |
           python3 tools/hnp_recover.py records.jsonl \
-            --bits "${{ github.event.inputs.bits }}" \
+            --bits "6" \
             --suffix "${{ github.event.inputs.suffix }}" \
             --window "${{ github.event.inputs.window }}" \
             --stride "${{ github.event.inputs.stride }}" \
