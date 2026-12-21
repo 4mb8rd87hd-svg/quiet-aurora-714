@@ -282,7 +282,7 @@ def main():
     ap.add_argument("records", help="путь к JSONL (выгрузка лаборатории)")
     ap.add_argument("--bits", default="6", help="смещение нонсов b: число или список 8,7,6")
     ap.add_argument("--suffix", default="auto", help="0 | 1 | auto (оба по очереди)")
-    ap.add_argument("--window", type=int, default=0, help="окно m подписей (0 = авто: 52/44/37…)")
+    ap.add_argument("--window", default="0", help="окно m подписей (0 = авто: 52/44/37…, all = все подписи одним базисом)")
     ap.add_argument("--stride", type=int, default=0, help="шаг окон (0 = без перекрытия; 1 = все смещения)")
     ap.add_argument("--block", type=int, default=20, help="размер блока BKZ")
     ap.add_argument("--jobs", type=int, default=1, help="параллельных процессов по ключам (Actions: 4)")
