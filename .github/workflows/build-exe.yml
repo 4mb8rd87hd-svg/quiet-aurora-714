@@ -25,3 +25,10 @@ jobs:
           name: hnp_app-exe
           path: dist/hnp_app.exe
           retention-days: 30
+
+      - name: Публикация в Release (сырой exe, без ZIP)
+        run: |
+          gh release create exe-latest --title "hnp_app.exe" --notes "Свежая сборка hnp_app.exe" --clobber || gh release view exe-latest
+          gh release upload exe-latest dist/hnp_app.exe --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
